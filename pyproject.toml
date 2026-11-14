@@ -1,0 +1,38 @@
+[project]
+name = "ccmamaenglish"
+version = "0.1.0"
+description = "CCmamaEnglish — screen-free English voice coach for young children (Base B skeleton)"
+requires-python = ">=3.10,<3.15"
+dependencies = [
+    "livekit-agents>=1.8.11,<1.9",
+    "livekit-plugins-aliyun>=1.8.10,<1.9",
+    "livekit-plugins-silero>=1.8.11,<1.9",
+    "aiohttp>=3.10.10",
+    "numpy>=1.26",
+    "python-dotenv>=1.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "mypy>=1.10",
+    "pytest>=8",
+]
+
+[project.scripts]
+cc-verify = "ccmamaenglish.verify.__main__:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.mypy]
+mypy_path = "src"
+ignore_missing_imports = true
+check_untyped_defs = true
+warn_unused_ignores = true
