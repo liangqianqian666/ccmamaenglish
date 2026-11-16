@@ -7,7 +7,10 @@ import time
 from collections.abc import AsyncIterator, Callable
 
 from livekit.agents import ModelSettings, llm
-from livekit.agents.voice.events import UserStateChangedEvent
+from livekit.agents.voice.events import (
+    AgentFalseInterruptionEvent,
+    UserStateChangedEvent,
+)
 
 from ccmamaenglish.gateway.main import GatewayAgent, TtsEngineCache
 from ccmamaenglish.profiles.base import EventName, TurnInstruction, Voice
@@ -248,28 +251,70 @@ def test_away_reports_silence_since_the_last_speech() -> None:
     assert silences == [28.0]
 
 
-def test_barge_in_fires_only_while_the_agent_is_speaking() -> None:
-    speaking_profile = StubProfile()
-    speaking_agent = _agent(
-        speaking_profile, agent_is_speaking=lambda: True
-    )
-    quiet_profile = StubProfile()
-    quiet_agent = _agent(
-        quiet_profile, agent_is_speaking=lambda: False
+def _commit(agent: GatewayAgent, transcript: str = "hi") -> None:
+    message = llm.ChatMessage(role="user", content=[transcript])
+    asyncio.run(
+        agent.on_user_turn_completed(llm.ChatContext.empty(), message)
     )
 
-    speaking_agent.on_user_state_changed(
-        _state("listening", "speaking", at=1.0)
-    )
-    quiet_agent.on_user_state_changed(
-        _state("listening", "speaking", at=1.0)
-    )
 
-    assert [
-        event
-        for event in speaking_profile.events
-        if event.name is EventName.BARGE_IN
-    ]
-    assert not [
-        event for event in quiet_profile.events if event.name is EventName.BARGE_IN
-    ]
+def _event_names(profile: StubProfile) -> list[EventName]:
+    return [event.name for event in profile.events]
+
+
+def test_vad_onset_during_speech_does_not_emit_barge_in_yet() -> None:
+    profile = StubProfile()
+    agent = _agent(profile, agent_is_speaking=lambda: True)
+
+    agent.on_user_state_changed(_state("listening", "speaking", at=1.0))
+
+    assert EventName.BARGE_IN not in _event_names(profile)
+
+
+def test_committed_turn_after_onset_emits_one_barge_in_before_the_utterance() -> None:
+    profile = StubProfile()
+    agent = _agent(profile, agent_is_speaking=lambda: True)
+
+    agent.on_user_state_changed(_state("listening", "speaking", at=1.0))
+    _commit(agent, "cat")
+
+    names = _event_names(profile)
+    assert names.count(EventName.BARGE_IN) == 1
+    assert names.index(EventName.BARGE_IN) < names.index(EventName.UTTERANCE)
+
+
+def test_onset_while_the_agent_is_quiet_is_not_a_barge_in() -> None:
+    profile = StubProfile()
+    agent = _agent(profile, agent_is_speaking=lambda: False)
+
+    agent.on_user_state_changed(_state("listening", "speaking", at=1.0))
+    _commit(agent, "cat")
+
+    assert EventName.BARGE_IN not in _event_names(profile)
+
+
+def test_noise_that_never_commits_does_not_emit_barge_in() -> None:
+    profile = StubProfile()
+    agent = _agent(profile, agent_is_speaking=lambda: True)
+
+    # VAD hears noise while the agent speaks, then the reply resumes.
+    agent.on_user_state_changed(_state("listening", "speaking", at=1.0))
+    agent.on_agent_false_interruption(AgentFalseInterruptionEvent(resumed=True))
+
+    names = _event_names(profile)
+    assert EventName.BARGE_IN not in names
+
+    # A later, ordinary committed turn must not retroactively count as barge-in.
+    _commit(agent, "cat")
+    assert EventName.BARGE_IN not in _event_names(profile)
+
+
+def test_unresumed_interruption_stays_pending_until_the_turn_commits() -> None:
+    profile = StubProfile()
+    agent = _agent(profile, agent_is_speaking=lambda: True)
+
+    agent.on_user_state_changed(_state("listening", "speaking", at=1.0))
+    agent.on_agent_false_interruption(AgentFalseInterruptionEvent(resumed=False))
+    _commit(agent, "cat")
+
+    assert _event_names(profile).count(EventName.BARGE_IN) == 1

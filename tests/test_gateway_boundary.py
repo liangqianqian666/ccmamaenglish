@@ -6,10 +6,14 @@ import asyncio
 from pathlib import Path
 from typing import Any
 
+from livekit.agents import AgentSession
+
 from ccmamaenglish.gateway.main import (
+    AEC_WARMUP_DURATION,
     SessionResources,
     SilenceTracker,
     TtsEngineCache,
+    build_turn_handling,
 )
 from ccmamaenglish.profiles.base import Voice
 from tests.support.fakes import FakeEngine
@@ -114,6 +118,30 @@ class FakeHttpSession:
 
     async def close(self) -> None:
         self.close_count += 1
+
+
+def test_ticket_03_barge_in_config_reaches_the_session() -> None:
+    async def run() -> None:
+        session = AgentSession(
+            vad=None,
+            aec_warmup_duration=AEC_WARMUP_DURATION,
+            turn_handling=build_turn_handling(),
+        )
+        try:
+            interruption = session.options.interruption
+            assert interruption["enabled"] is True
+            assert interruption["mode"] == "vad"
+            assert interruption["min_duration"] == 0.20
+            assert interruption["min_words"] == 1
+            assert interruption["false_interruption_timeout"] == 2.0
+            assert interruption["resume_false_interruption"] is True
+            assert interruption["discard_audio_if_uninterruptible"] is True
+            assert session.options.aec_warmup_duration == 0.0
+            assert session.turn_detection == "vad"
+        finally:
+            await session.aclose()
+
+    asyncio.run(run())
 
 
 def test_session_resources_close_resources_exactly_once() -> None:

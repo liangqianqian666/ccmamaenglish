@@ -29,7 +29,11 @@ from livekit.agents import (
 )
 from livekit.agents import stt as agents_stt
 from livekit.agents import tts as agents_tts
-from livekit.agents.voice.events import UserStateChangedEvent
+from livekit.agents.voice.events import (
+    AgentFalseInterruptionEvent,
+    UserStateChangedEvent,
+)
+from livekit.agents.voice.turn import TurnHandlingOptions
 from livekit.plugins import aliyun, silero
 
 from ..config import (
@@ -46,8 +50,55 @@ from .constraints import (
     LLMSentenceRewriter,
     SentenceRewriter,
 )
+from .metrics import DEFAULT_WINDOW_TURNS, TARGET_TTFT_MS, TurnLatencyCollector
 
 logger = logging.getLogger(__name__)
+
+# --- Conservative barge-in tuning (ticket 03) ------------------------------
+# Every tunable knob lives here so field tuning does not have to hunt through
+# the session wiring. See README "Barge-in 与 TTFT" for how to read the logs.
+BARGE_IN_MIN_DURATION = 0.20
+"""Seconds of VAD speech before a barge-in candidate is registered."""
+BARGE_IN_MIN_WORDS = 1
+"""ASR words required to commit an interruption; one word keeps "cat" working."""
+BARGE_IN_FALSE_INTERRUPTION_TIMEOUT = 2.0
+"""Silence after a barge-in before the paused reply is declared false and resumes."""
+BARGE_IN_RESUME_FALSE_INTERRUPTION = True
+"""Resume the paused reply when noise never becomes a committed turn."""
+AEC_WARMUP_DURATION = 0.0
+"""The framework default (3.0 s) throws away mic audio at every turn start.
+
+The H5 client already runs acoustic echo cancellation, so a gateway-side
+warmup would only block the child's first chance to barge in.
+"""
+
+
+def build_turn_handling() -> TurnHandlingOptions:
+    """Return the conservative VAD + one-word ASR barge-in configuration.
+
+    A 0.20 s VAD window opens a barge-in candidate, one ASR word confirms it,
+    and the framework pauses (never kills) the reply. If no committed turn
+    arrives within ``false_interruption_timeout``, the reply resumes. Forcing
+    ``mode="vad"`` keeps the decision local and deterministic instead of using
+    the cloud adaptive detector.
+    """
+    return {
+        # Avoid the implicit cloud ``TurnDetector`` default; VAD endpointing is
+        # deterministic and needs no LiveKit inference credentials.
+        "turn_detection": "vad",
+        "endpointing": {"mode": "fixed", "min_delay": 0.5, "max_delay": 3.0},
+        "interruption": {
+            "enabled": True,
+            "mode": "vad",
+            "min_duration": BARGE_IN_MIN_DURATION,
+            "min_words": BARGE_IN_MIN_WORDS,
+            "false_interruption_timeout": BARGE_IN_FALSE_INTERRUPTION_TIMEOUT,
+            "resume_false_interruption": (
+                BARGE_IN_RESUME_FALSE_INTERRUPTION
+            ),
+            "discard_audio_if_uninterruptible": True,
+        },
+    }
 
 
 class SilenceTracker:
@@ -191,6 +242,10 @@ class GatewayAgent(Agent):
         self._agent_is_speaking = (
             agent_is_speaking or self._session_agent_is_speaking
         )
+        # True when the child started speaking while the agent was speaking.
+        # ``on_barge_in`` is only emitted once that turn is committed, so noise
+        # that is resumed as a false interruption never reaches the profile.
+        self._barge_in_pending = False
 
     def _session_agent_is_speaking(self) -> bool:
         return self.session.agent_state == "speaking"
@@ -202,7 +257,15 @@ class GatewayAgent(Agent):
     async def on_user_turn_completed(
         self, turn_ctx: llm.ChatContext, new_message: llm.ChatMessage
     ) -> None:
-        """Forward the finalized utterance, then apply the next instruction."""
+        """Forward the finalized utterance, then apply the next instruction.
+
+        This callback only runs for a committed turn, so it is where a real
+        barge-in is confirmed. A VAD onset on its own is never forwarded.
+        """
+        if self._barge_in_pending:
+            self._barge_in_pending = False
+            self._profile.on_barge_in()
+
         transcript = (new_message.text_content or "").strip()
         if transcript:
             ended_at = self._silence.speech_ended_at
@@ -230,12 +293,26 @@ class GatewayAgent(Agent):
             if gap is not None:
                 self._profile.on_silence(gap)
             if self._agent_is_speaking():
-                self._profile.on_barge_in()
+                # Candidate only: the profile hears about it once the turn
+                # commits in ``on_user_turn_completed``.
+                self._barge_in_pending = True
         elif event.old_state == "speaking" and event.new_state != "speaking":
             self._silence.speech_stopped(event.created_at)
 
         if event.new_state == "away":
             self._profile.on_silence(self._silence.away(event.created_at))
+
+    def on_agent_false_interruption(
+        self, event: AgentFalseInterruptionEvent
+    ) -> None:
+        """Drop a pending barge-in when the framework resumes the reply.
+
+        ``resumed=True`` means the onset was noise: the turn never committed,
+        so it must not reach the profile. ``resumed=False`` leaves the pending
+        flag in place for the upcoming committed turn.
+        """
+        if event.resumed:
+            self._barge_in_pending = False
 
     async def apply_instruction(self, instruction: TurnInstruction) -> None:
         """Apply prompt and voice for upcoming replies without restarting."""
@@ -327,6 +404,8 @@ async def entrypoint(ctx: JobContext) -> None:
             llm=llm_model,
             tts=engine_cache.get(instruction.voice),
             vad=silero.VAD.load(),
+            aec_warmup_duration=AEC_WARMUP_DURATION,
+            turn_handling=build_turn_handling(),
         )
         agent = GatewayAgent(
             profile=profile,
@@ -334,7 +413,16 @@ async def entrypoint(ctx: JobContext) -> None:
             engine_cache=engine_cache,
             rewriter=LLMSentenceRewriter(llm_model),
         )
+        latency = TurnLatencyCollector(
+            window=DEFAULT_WINDOW_TURNS,
+            target_ms=TARGET_TTFT_MS,
+            logger=logger,
+        )
         session.on("user_state_changed", agent.on_user_state_changed)
+        session.on(
+            "agent_false_interruption", agent.on_agent_false_interruption
+        )
+        session.on("conversation_item_added", latency.on_conversation_item)
 
         async def on_shutdown() -> None:
             try:
