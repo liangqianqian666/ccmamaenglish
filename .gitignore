@@ -11,3 +11,6 @@ __pycache__/
 samples/
 
 .DS_Store
+
+# Local agent tooling state (settings.local.json, worktrees), not committed.
+.claude/
