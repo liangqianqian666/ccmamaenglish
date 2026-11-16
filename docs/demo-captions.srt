@@ -1,0 +1,63 @@
+1
+00:00:00,000 --> 00:00:04,000
+[CC Mama] Hi! Let's do fruits and colors.
+
+2
+00:00:06,000 --> 00:00:10,000
+[Child] I like dinosaurs.
+
+3
+00:00:11,000 --> 00:00:15,000
+[CC Mama] Dinosaurs! Tell me about dinosaurs.
+
+4
+00:00:18,000 --> 00:00:22,000
+[Child] I see a big dinosaur.
+
+5
+00:00:23,000 --> 00:00:27,000
+[CC Mama] Wow! A big dinosaur.
+
+6
+00:00:30,000 --> 00:00:34,000
+[Child] 我不知道。
+
+7
+00:00:35,000 --> 00:00:39,000
+[CC Mama] Scaffold step 1: try "big".
+
+8
+00:00:42,000 --> 00:00:46,000
+[Child] 我不会。
+
+9
+00:00:47,000 --> 00:00:52,000
+[CC Mama] Scaffold step 2: "I see a big dinosaur."
+
+10
+00:00:55,000 --> 00:01:00,000
+[Child] 教我。
+
+11
+00:01:01,000 --> 00:01:06,000
+[CC Mama] Scaffold step 3: let's try a new game.
+
+12
+00:01:10,000 --> 00:01:14,000
+[Child] (barge-in) I like cats!
+
+13
+00:01:15,000 --> 00:01:19,000
+[CC Mama] Cats! Tell me about cats.
+
+14
+00:04:00,000 --> 00:04:05,000
+[CC Mama] Take your time. Can you try it?
+
+15
+00:04:30,000 --> 00:04:35,000
+[CC Mama] Let's try something new. Singing and rhythm?
+
+16
+00:05:00,000 --> 00:05:05,000
+[CC Mama] Bye bye! You did a great job.

@@ -18,6 +18,7 @@ a long-silence re-prompt followed by a gentle goodbye, all through the optional
 
 from __future__ import annotations
 
+import logging
 import os
 import re
 import time
@@ -54,6 +55,8 @@ from .signal_classifier import (
 )
 from .topic_engine import ActivityPool, TopicEngine
 from .voice_config import DEFAULT_VOICE_CONFIG, VoiceConfig
+
+logger = logging.getLogger(__name__)
 
 DEFAULT_AGE = 5
 DEFAULT_CHILD_ID = "default-child"
@@ -273,6 +276,12 @@ class ChildEnglishProfile:
             self._session_started_at = self._clock()
         self._topics.cold_start()
         instruction = self._instruction()
+        logger.info(
+            "session start: level=%d topic=%r age=%d",
+            instruction.level,
+            instruction.topic_hint,
+            self._age,
+        )
         return replace(
             instruction,
             proactive_text=self._greeting_text(instruction.topic_hint),
@@ -283,8 +292,21 @@ class ChildEnglishProfile:
         # The child is back: an unanswered re-prompt is no longer "unanswered",
         # so the next away silence starts the re-prompt cycle from the top.
         self._away_reprompted = False
+        previous_topic = self._topics.topic
         self._topics.on_utterance(utterance.transcript)
+        if self._topics.topic != previous_topic:
+            logger.info(
+                "topic follow: %r -> %r", previous_topic, self._topics.topic
+            )
+        level_before = self.level
         signal = self._signals.on_utterance(utterance)
+        if self.level != level_before:
+            logger.info(
+                "level auto-upgrade: %d -> %d (turn %d)",
+                level_before,
+                self.level,
+                self._signals.turns[-1].seq,
+            )
         # The reply's mode/level are refined by ``on_turn_end`` once the
         # pending ladder intervention is known; this is a safe fallback for a
         # turn that never receives one.
@@ -310,26 +332,36 @@ class ChildEnglishProfile:
 
         if duration >= self._lifecycle.away_silence_seconds:
             if self._away_reprompted:
-                return replace(
+                instruction = replace(
                     self._instruction(),
                     proactive_text=self._goodbye_text(),
                     end_session=True,
                 )
-            self._away_reprompted = True
-            return replace(
-                self.reprompt(),
-                proactive_text=self._reprompt_text(),
-            )
-
-        if duration >= self._lifecycle.scaffold_silence_seconds:
-            return replace(
+            else:
+                self._away_reprompted = True
+                instruction = replace(
+                    self.reprompt(),
+                    proactive_text=self._reprompt_text(),
+                )
+        elif duration >= self._lifecycle.scaffold_silence_seconds:
+            instruction = replace(
                 self._instruction(),
                 proactive_text=self._scaffold_text(),
             )
-        return None
+        else:
+            return None
+
+        logger.info(
+            "silence %.1fs -> proactive=%r end_session=%s",
+            duration,
+            instruction.proactive_text,
+            instruction.end_session,
+        )
+        return instruction
 
     def on_barge_in(self) -> None:
         """Barge-in policy lands with the scaffolding ladder (ticket 09)."""
+        logger.info("barge-in observed")
 
     def on_turn_end(self) -> TurnInstruction:
         instruction = self._instruction(self._pending)
@@ -645,6 +677,11 @@ class ChildEnglishProfile:
             return
         self._session_ended = True
         self._session_ended_at = self._clock()
+        logger.info(
+            "session end: level=%d turns=%d",
+            self.level,
+            len(self._signals.turns),
+        )
 
     def get_constraint_card(self, level: int) -> ConstraintCard:
         """Return the static card for level 1-5, like StubProfile does."""
@@ -675,6 +712,14 @@ class ChildEnglishProfile:
         intervention = self._ladder.on_signal(signal)
         if intervention.reset_topic:
             self._topics.reprompt()
+        if intervention.step is not LadderStep.NONE:
+            logger.info(
+                "scaffold step %d: signal=%s mode=%s topic=%r",
+                int(intervention.step),
+                signal,
+                intervention.mode,
+                self._topics.topic,
+            )
         self._pending = intervention
 
     def _instruction(

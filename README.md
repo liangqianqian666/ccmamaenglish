@@ -11,6 +11,21 @@
   `AgentProfile` 抽象；`StubProfile` + 假事件源测试 harness 已就位。下一批前沿：03 / 04 / 12。
 - **票 12 静默屏 H5 孩子端（Demo）**：单文件页面 + 同源 `/token` 签发已实现并由离线测试覆盖；
   真机扫码、麦克风授权与真实对话仍待人工验收。
+- **票 13 5 分钟 Demo 验收（代码 / 文档部分）**：极简 `EchoProfile` seam 演示、
+  [`docs/DEMO.md`](docs/DEMO.md) 操作手册、合成证据工具 `tools/demo_evidence.py`、
+  字幕模板 `docs/demo-captions.srt` 与合成样例报告
+  [`docs/examples/parent-report-synthetic.json`](docs/examples/parent-report-synthetic.json)
+  已交付。真实录制、真机、字幕压制与真实 TTFT 仍待 Sisi。
+
+  ```bash
+  # 合成证据（不是 live run；不测延迟）：默认写到仓库外
+  .venv/bin/python tools/demo_evidence.py
+  # 指定输出路径
+  .venv/bin/python tools/demo_evidence.py --out /tmp/parent-report-synthetic.json
+  ```
+
+  录制用的完整预检、终端命令、逐段 shot list、要展示的日志行与字幕流程见
+  [`docs/DEMO.md`](docs/DEMO.md)。
 
 ## 技术栈
 
@@ -101,16 +116,17 @@ LiveKit Agents worker 承载。先按上面的“人工步骤”填好 `.env`，
 ### Profile seam（业务插件）
 
 网关只依赖 `AgentProfile` 抽象接口，不 import 任何具体 Profile 类。会话启动时通过
-`AGENT_PROFILE`（`module:attr`）加载实现，默认 `ccmamaenglish.profiles.stub:StubProfile`：
+`AGENT_PROFILE`（`module:attr`）加载实现，默认
+`ccmamaenglish.profiles.child_english:ChildEnglishProfile`：
 
 ```bash
 # 换业务插件 = 换一个导入字符串，网关零改动
-AGENT_PROFILE=ccmamaenglish.profiles.stub:StubProfile
+AGENT_PROFILE=ccmamaenglish.profiles.echo:EchoProfile
 ```
 
-`StubProfile` 返回固定指令并记录全部事件（`on_session_start` / `on_utterance` /
-`on_silence` / `on_barge_in` / `on_turn_end` / `on_session_end`），供后续票替换为真实
-状态机。约束卡通过 `AgentProfile.get_constraint_card(level)` 暴露给网关侧校验器。
+`EchoProfile` 是票 13 的极简 seam 演示（固定问候 + 固定短回复）。`StubProfile` 仍保留，
+返回固定指令并记录全部事件，供最小验证使用。约束卡通过
+`AgentProfile.get_constraint_card(level)` 暴露给网关侧校验器。
 
 ### Barge-in 与 TTFT（票 03）
 
@@ -235,6 +251,11 @@ tests/
   support/             # 假事件源测试 harness
 tools/
   h5_demo.py           # 票 12：静态页 + 同源 /token（stdlib server）
+  demo_evidence.py     # 票 13：合成证据 + 家长报告（非 live，不测延迟）
+docs/
+  DEMO.md              # 票 13：5 分钟录制操作手册
+  demo-captions.srt    # 票 13：字幕模板
+  examples/            # 票 13：明确标注 synthetic 的样例报告
 web/h5/index.html      # 票 12：单文件静默屏孩子端
 pyproject.toml
 .env.example

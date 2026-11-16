@@ -26,8 +26,9 @@ class LocalProfile:
     def on_utterance(self, utterance: Utterance) -> None:
         self.seen.append(f"{EventName.UTTERANCE}:{utterance.transcript}")
 
-    def on_silence(self, duration: float) -> None:
+    def on_silence(self, duration: float) -> TurnInstruction | None:
         self.seen.append(f"{EventName.SILENCE}:{duration}")
+        return None
 
     def on_barge_in(self) -> None:
         self.seen.append(EventName.BARGE_IN)
@@ -91,6 +92,26 @@ def test_harness_drives_a_test_local_profile() -> None:
     )
     assert source.events[3].duration == 4.0
     assert source.instructions == [start, turn]
+
+
+class ProactiveProfile(LocalProfile):
+    """A profile that answers an observed silence with proactive speech."""
+
+    def on_silence(self, duration: float) -> TurnInstruction | None:
+        super().on_silence(duration)
+        return self._instruction("PROACTIVE")
+
+
+def test_harness_records_proactive_instructions_returned_by_silence() -> None:
+    profile = ProactiveProfile()
+    source = FakeGatewayEventSource(profile)
+
+    instruction = source.silence(30.0)
+
+    assert instruction is not None
+    assert instruction.system_prompt == "PROACTIVE"
+    assert source.events[-1].instruction is instruction
+    assert source.instructions == [instruction]
 
 
 def test_same_harness_reports_stub_configuration_changes() -> None:
