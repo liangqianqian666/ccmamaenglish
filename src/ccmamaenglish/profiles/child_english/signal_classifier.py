@@ -27,12 +27,20 @@ explicit config.
 
 from __future__ import annotations
 
-import os
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import Enum
 from typing import Any
 
+from ..._util import (
+    env_float,
+    env_int,
+    mapping_list,
+    optional_float,
+    require_positive_int,
+    require_positive_number,
+)
 from ..base import MAX_LEVEL, MIN_LEVEL, Utterance, validate_level
 
 DEFAULT_FLUENT_UPGRADE_STREAK = 2
@@ -57,6 +65,11 @@ DEFAULT_HELP_PHRASES: tuple[str, ...] = (
     "不懂",
     "教我",
 )
+
+#: English stand-ins that contain no answer content. An audio-free classifier
+#: cannot judge semantic correctness, so a filler-only answer is PENDING rather
+#: than a fluent success.
+FILLER_WORDS: frozenset[str] = frozenset({"ah", "hmm", "oh", "uh", "um"})
 
 # CJK Unified Ideographs and extensions. Chinese punctuation is deliberately
 # excluded: a turn is Chinese when it contains a Chinese word.
@@ -97,7 +110,7 @@ class SignalConfig:
     help_phrases: tuple[str, ...] = DEFAULT_HELP_PHRASES
 
     def __post_init__(self) -> None:
-        _require_positive_int(
+        require_positive_int(
             self.consecutive_fluent_for_upgrade, "consecutive_fluent_for_upgrade"
         )
         # A single silence must never be STUCK, regardless of configuration.
@@ -108,7 +121,7 @@ class SignalConfig:
             raise TypeError("consecutive_silences_for_stuck must be an int")
         if self.consecutive_silences_for_stuck < 2:
             raise ValueError("consecutive_silences_for_stuck must be at least 2")
-        _require_positive_float(self.long_silence_seconds, "long_silence_seconds")
+        require_positive_number(self.long_silence_seconds, "long_silence_seconds")
         if (
             isinstance(self.low_confidence_threshold, bool)
             or not isinstance(self.low_confidence_threshold, (int, float))
@@ -133,18 +146,33 @@ class SignalConfig:
     def from_env(cls) -> SignalConfig:
         """Build a config from defaults plus the ``CC_*`` environment overrides."""
         return cls(
-            consecutive_fluent_for_upgrade=_env_int(
+            consecutive_fluent_for_upgrade=env_int(
                 FLUENT_UPGRADE_STREAK_ENV, DEFAULT_FLUENT_UPGRADE_STREAK
             ),
-            consecutive_silences_for_stuck=_env_int(
+            consecutive_silences_for_stuck=env_int(
                 STUCK_SILENCE_STREAK_ENV, DEFAULT_STUCK_SILENCE_STREAK
             ),
-            long_silence_seconds=_env_float(
+            long_silence_seconds=env_float(
                 LONG_SILENCE_SECONDS_ENV, DEFAULT_LONG_SILENCE_SECONDS
             ),
-            low_confidence_threshold=_env_float(
+            low_confidence_threshold=env_float(
                 LOW_CONFIDENCE_THRESHOLD_ENV, DEFAULT_LOW_CONFIDENCE_THRESHOLD
             ),
+        )
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> SignalConfig:
+        """Restore a config from a session snapshot (one shared parser)."""
+        return cls(
+            consecutive_fluent_for_upgrade=int(
+                data["consecutive_fluent_for_upgrade"]
+            ),
+            consecutive_silences_for_stuck=int(
+                data["consecutive_silences_for_stuck"]
+            ),
+            long_silence_seconds=float(data["long_silence_seconds"]),
+            low_confidence_threshold=float(data["low_confidence_threshold"]),
+            help_phrases=tuple(str(phrase) for phrase in data["help_phrases"]),
         )
 
 
@@ -188,7 +216,13 @@ class LevelChangeEvent:
 
 
 def classify_utterance(utterance: Utterance, config: SignalConfig) -> TurnSignal:
-    """Classify one finalized utterance from text, confidence and timestamps."""
+    """Classify one finalized utterance from text, confidence and timestamps.
+
+    This is an audio-free approximation: an English answer is ``FLUENT`` when
+    it is non-empty, non-filler and has acceptable ASR confidence. Semantic
+    correctness cannot be judged without audio or an LLM, so it is explicitly
+    out of scope.
+    """
     transcript = utterance.transcript.strip()
     if not transcript:
         return TurnSignal.PENDING
@@ -197,6 +231,9 @@ def classify_utterance(utterance: Utterance, config: SignalConfig) -> TurnSignal
         if _contains_help_phrase(transcript, config.help_phrases):
             return TurnSignal.HELP
         return TurnSignal.PARTIAL_SUCCESS
+
+    if not _has_english_content(transcript):
+        return TurnSignal.PENDING
 
     if _is_low_confidence(utterance.confidence, config.low_confidence_threshold):
         return TurnSignal.STUCK
@@ -278,15 +315,17 @@ class SignalClassifier:
         self._track_fluent_streak(signal, at=utterance.end)
         return signal
 
-    def on_silence(self, duration: float) -> TurnSignal:
-        """Classify an observed silence.
+    def observe_silence(self, duration: float) -> TurnSignal:
+        """Classify one observed silence gap.
 
         Below ``long_silence_seconds`` this is ``PENDING`` and breaks a long
         silence streak. At/above it the streak grows; the configured consecutive
         count turns the signal ``STUCK``. The config enforces a count of at
-        least two, so one silence is never stuck. The gateway also reports long
-        response latency through this event, including the gap before a resumed
-        utterance.
+        least two, so one silence is never stuck.
+
+        Each call is one actual observation supplied by the gateway. The
+        gateway's ``SilenceTracker`` reports non-overlapping deltas, so an
+        ongoing absence is never counted twice.
         """
         if duration >= self._config.long_silence_seconds:
             self._silence_streak += 1
@@ -377,21 +416,7 @@ class SignalClassifier:
         """Restore a snapshot produced by :meth:`dump_state`."""
         config = data.get("config")
         if isinstance(config, Mapping):
-            self._config = SignalConfig(
-                consecutive_fluent_for_upgrade=int(
-                    config["consecutive_fluent_for_upgrade"]
-                ),
-                consecutive_silences_for_stuck=int(
-                    config["consecutive_silences_for_stuck"]
-                ),
-                long_silence_seconds=float(config["long_silence_seconds"]),
-                low_confidence_threshold=float(
-                    config["low_confidence_threshold"]
-                ),
-                help_phrases=tuple(
-                    str(phrase) for phrase in config["help_phrases"]
-                ),
-            )
+            self._config = SignalConfig.from_dict(config)
 
         level = int(data["level"])
         validate_level(level)
@@ -401,18 +426,18 @@ class SignalClassifier:
                 seq=int(raw["seq"]),
                 signal=TurnSignal(str(raw["signal"])),
                 transcript=str(raw["transcript"]),
-                confidence=_optional_float(raw["confidence"]),
+                confidence=optional_float(raw["confidence"]),
                 start=float(raw["start"]),
                 end=float(raw["end"]),
             )
-            for raw in _mapping_list(data["turns"])
+            for raw in mapping_list(data["turns"])
         ]
         self._silences = [
             SilenceRecord(
                 duration=float(raw["duration"]),
                 signal=TurnSignal(str(raw["signal"])),
             )
-            for raw in _mapping_list(data["silences"])
+            for raw in mapping_list(data["silences"])
         ]
         self._level_changes = [
             LevelChangeEvent(
@@ -421,7 +446,7 @@ class SignalClassifier:
                 to_level=int(raw["to"]),
                 reason=str(raw["reason"]),
             )
-            for raw in _mapping_list(data["level_changes"])
+            for raw in mapping_list(data["level_changes"])
         ]
         self._fluent_streak = int(data.get("fluent_streak", 0))
         self._silence_streak = int(data.get("silence_streak", 0))
@@ -470,6 +495,12 @@ def _contains_help_phrase(text: str, phrases: tuple[str, ...]) -> bool:
     )
 
 
+def _has_english_content(text: str) -> bool:
+    """False for whitespace/punctuation and filler-only English like "um"."""
+    words = {word.casefold() for word in re.findall(r"[A-Za-z]+", text)}
+    return bool(words - FILLER_WORDS)
+
+
 def _is_low_confidence(confidence: float | None, threshold: float) -> bool:
     """Low only when the provider reported a positive confidence below threshold.
 
@@ -477,53 +508,3 @@ def _is_low_confidence(confidence: float | None, threshold: float) -> bool:
     the gateway normalizes it) means "not reported", never "low".
     """
     return confidence is not None and 0 < confidence < threshold
-
-
-def _require_positive_int(value: object, field: str) -> None:
-    if isinstance(value, bool) or not isinstance(value, int):
-        raise TypeError(f"{field} must be an int")
-    if value <= 0:
-        raise ValueError(f"{field} must be a positive integer")
-
-
-def _require_positive_float(value: object, field: str) -> None:
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        raise TypeError(f"{field} must be a number")
-    if value <= 0:
-        raise ValueError(f"{field} must be a positive number")
-
-
-def _mapping_list(value: object) -> list[Mapping[str, Any]]:
-    if not isinstance(value, list):
-        raise ValueError("state field must be a list")
-    if not all(isinstance(item, Mapping) for item in value):
-        raise ValueError("state list entries must be objects")
-    return value
-
-
-def _optional_float(value: object) -> float | None:
-    if value is None:
-        return None
-    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
-        raise TypeError("state timestamp must be a number")
-    return float(value)
-
-
-def _env_int(name: str, default: int) -> int:
-    raw = os.environ.get(name, "").strip()
-    if not raw:
-        return default
-    try:
-        return int(raw)
-    except ValueError:
-        raise ValueError(f"{name} must be an integer, got {raw!r}") from None
-
-
-def _env_float(name: str, default: float) -> float:
-    raw = os.environ.get(name, "").strip()
-    if not raw:
-        return default
-    try:
-        return float(raw)
-    except ValueError:
-        raise ValueError(f"{name} must be a number, got {raw!r}") from None

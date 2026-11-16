@@ -104,6 +104,19 @@ def test_missing_confidence_is_not_treated_as_low() -> None:
     assert profile.last_signal is TurnSignal.FLUENT
 
 
+@pytest.mark.parametrize(
+    "transcript",
+    ["um", "uh", "hmm", "ah", "oh", "um uh", "Hmm...", "  "],
+)
+def test_filler_only_english_is_pending_not_fluent(transcript: str) -> None:
+    profile, source = _source()
+
+    source.speak(transcript, confidence=0.95, start=1.0, end=2.0)
+
+    assert profile.last_signal is TurnSignal.PENDING
+    assert profile.turns[-1].signal is TurnSignal.PENDING
+
+
 def test_confidence_exactly_at_the_threshold_is_not_low() -> None:
     profile, source = _source()
 

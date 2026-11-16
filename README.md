@@ -116,8 +116,8 @@ LiveKit Agents worker 承载。先按上面的“人工步骤”填好 `.env`，
 ### Profile seam（业务插件）
 
 网关只依赖 `AgentProfile` 抽象接口，不 import 任何具体 Profile 类。会话启动时通过
-`AGENT_PROFILE`（`module:attr`）加载实现，默认
-`ccmamaenglish.profiles.child_english:ChildEnglishProfile`：
+`AGENT_PROFILE`（`module:attr`）加载实现；默认实现是真实的
+`ccmamaenglish.profiles.child_english:ChildEnglishProfile`（不是 `StubProfile`）：
 
 ```bash
 # 换业务插件 = 换一个导入字符串，网关零改动
@@ -125,8 +125,12 @@ AGENT_PROFILE=ccmamaenglish.profiles.echo:EchoProfile
 ```
 
 `EchoProfile` 是票 13 的极简 seam 演示（固定问候 + 固定短回复）。`StubProfile` 仍保留，
-返回固定指令并记录全部事件，供最小验证使用。约束卡通过
+返回固定指令并记录全部事件，只用于最小验证与 seam 演示。约束卡通过
 `AgentProfile.get_constraint_card(level)` 暴露给网关侧校验器。
+
+静默事件在 seam 上分成两条：网关定时器（2.5s/30s）调用 `on_silence`，**总是执行**其返回
+的主动指令（支架 / 重抛 / 告别并结束）；语音起始 gap 与框架 `away` 事件只调用
+`observe_silence` 做分类并累计真实静默，**永不**主动说话、换话题或结束会话。
 
 ### Barge-in 与 TTFT（票 03）
 
@@ -245,7 +249,7 @@ Token 端点行为：每次请求签发一个 **15 分钟**、仅能加入**服�
 src/ccmamaenglish/
   config.py            # .env 加载与缺变量报错
   verify/              # 票 01 的五个依赖验证脚本
-  profiles/            # AgentProfile seam：base / loader / StubProfile
+  profiles/            # AgentProfile seam：base / loader / child_english / stub / echo
   gateway/             # LiveKit Agents worker（cc-agent）
 tests/
   support/             # 假事件源测试 harness

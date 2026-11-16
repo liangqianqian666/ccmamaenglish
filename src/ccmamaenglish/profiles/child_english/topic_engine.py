@@ -21,18 +21,15 @@ stuck or has gone quiet.
 
 from __future__ import annotations
 
-import json
-import re
 from collections.abc import Mapping
 from dataclasses import dataclass
-from importlib import resources
 from pathlib import Path
 from typing import Any
 
+from ..._util import WORD_RE, load_file_json, load_package_json
+
 DATA_PACKAGE = "ccmamaenglish.profiles.child_english"
 DATA_FILE = "data/activities.json"
-
-_WORD_RE = re.compile(r"[A-Za-z]+")
 
 # Function words, pronouns, auxiliaries and the most common child-answer verbs.
 # Everything else in an English utterance is treated as topic-bearing content.
@@ -207,16 +204,9 @@ def _parse(raw: Any) -> ActivityPool:
 def load_activity_pool(path: str | Path | None = None) -> ActivityPool:
     """Load the pool from ``path`` or from this package's bundled JSON."""
     if path is None:
-        text = resources.files(DATA_PACKAGE).joinpath(DATA_FILE).read_text(
-            encoding="utf-8"
-        )
+        raw = load_package_json(DATA_PACKAGE, DATA_FILE, label="activity pool data")
     else:
-        text = Path(path).read_text(encoding="utf-8")
-
-    try:
-        raw = json.loads(text)
-    except json.JSONDecodeError as error:
-        raise ValueError(f"activity pool data is not valid JSON: {error}") from error
+        raw = load_file_json(path, label="activity pool data")
     return _parse(raw)
 
 
@@ -230,7 +220,7 @@ def detect_topic(transcript: str) -> str | None:
     """
     content = [
         word.casefold()
-        for word in _WORD_RE.findall(transcript)
+        for word in WORD_RE.findall(transcript)
         if word.casefold() not in _TOPIC_STOPWORDS
     ]
     return content[-1] if content else None

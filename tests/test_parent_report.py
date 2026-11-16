@@ -107,9 +107,11 @@ def _drive_report_session() -> ChildEnglishProfile:
     _speak(profile, "", confidence=None, start=7.0, end=8.0)
     _speak(profile, "banana", start=9.0, end=10.0, ai_text="Banana!")
 
-    profile.on_silence(3.0)
-    profile.on_silence(3.0)
-    profile.on_silence(1.5)
+    # Observed gaps are the only silence totals; timer checkpoints are
+    # proactive-only and must never be summed here.
+    profile.observe_silence(3.0)
+    profile.observe_silence(3.0)
+    profile.observe_silence(1.5)
     profile.record_response_latency(400.0)
     profile.record_response_latency(600.0)
     return profile
@@ -224,6 +226,47 @@ def test_turns_pair_assistant_text_map_pending_to_silence_and_highlight_stuck() 
         False,
         False,
     ]
+
+
+def test_only_the_first_assistant_reply_is_paired_with_its_child_turn() -> None:
+    profile = ChildEnglishProfile(
+        initial_level_override=2, clock=FixedClock(SESSION_START, SESSION_END)
+    )
+    profile.on_session_start()
+    profile.on_utterance(
+        Utterance("I see a cat.", confidence=0.9, start=1.0, end=2.0)
+    )
+    profile.on_turn_end()
+
+    profile.on_assistant_utterance("First reply.")
+    profile.on_assistant_utterance("An extra assistant message.")
+    profile.on_assistant_utterance("A later proactive message.")
+
+    turns = profile.build_parent_report()["turns"]
+    assert turns[0]["ai_text"] == "First reply."
+    # The full assistant log is still observable for debugging.
+    assert profile.assistant_texts == (
+        "First reply.",
+        "An extra assistant message.",
+        "A later proactive message.",
+    )
+
+
+def test_proactive_assistant_messages_before_any_turn_are_not_paired() -> None:
+    profile = ChildEnglishProfile(
+        initial_level_override=2, clock=FixedClock(SESSION_START, SESSION_END)
+    )
+    profile.on_session_start()
+    profile.on_assistant_utterance("Hi! Let's play.")
+
+    profile.on_utterance(
+        Utterance("I see a cat.", confidence=0.9, start=1.0, end=2.0)
+    )
+    profile.on_turn_end()
+    profile.on_assistant_utterance("A cat!")
+
+    turns = profile.build_parent_report()["turns"]
+    assert turns[0]["ai_text"] == "A cat!"
 
 
 def test_a_second_stuck_turn_records_scaffolding_mode() -> None:

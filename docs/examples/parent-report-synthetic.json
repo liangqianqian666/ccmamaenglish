@@ -15,10 +15,10 @@
     "fluent_count": 2,
     "chinese_fluent_count": 0,
     "help_request_count": 3,
-    "stuck_count": 5,
-    "scaffold_count": 5,
+    "stuck_count": 3,
+    "scaffold_count": 3,
     "avg_response_latency_ms": 0,
-    "silence_total_ms": 63000,
+    "silence_total_ms": 3000,
     "vocab_unique": 7,
     "vocab_target_hit": 0,
     "level_change_events": [

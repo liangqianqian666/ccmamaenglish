@@ -41,6 +41,7 @@ from typing import Protocol, runtime_checkable
 
 from livekit.agents import llm
 
+from .._util import CONTRACTION_WORD_RE
 from ..profiles.base import ConstraintCard
 
 logger = logging.getLogger(__name__)
@@ -87,8 +88,6 @@ FUNCTION_WORDS = frozenset(
     }
 )
 
-# One token; contractions count as one word.
-_WORD_RE = re.compile(r"[a-z]+(?:'[a-z]+)?")
 # A pattern slot such as ``[n]`` matches one to three words ("apple", "red apple").
 _SLOT_TEXT = r"[a-z]+(?:'[a-z]+)?(?: [a-z]+(?:'[a-z]+)?){0,2}"
 _SLOT_OR_ELLIPSIS_RE = re.compile(r"(\[[^\]]+\]|\.\.\.)")
@@ -174,13 +173,13 @@ def _pattern_regex(pattern: str) -> re.Pattern[str]:
 
 def _pattern_literal_words(pattern: str) -> set[str]:
     """Words that are part of the pattern skeleton, not its slots."""
-    return set(_WORD_RE.findall(_ELLIPSIS_RE.sub(" ", _normalize(pattern))))
+    return set(CONTRACTION_WORD_RE.findall(_ELLIPSIS_RE.sub(" ", _normalize(pattern))))
 
 
 def _allowed_words(card: ConstraintCard) -> set[str]:
     allowed = set(FUNCTION_WORDS)
     for entry in card.vocabulary:
-        allowed.update(_WORD_RE.findall(_normalize(entry)))
+        allowed.update(CONTRACTION_WORD_RE.findall(_normalize(entry)))
     for pattern in card.sentence_patterns:
         allowed.update(_pattern_literal_words(pattern))
     return allowed
@@ -212,7 +211,7 @@ def _is_allowed(word: str, allowed: set[str]) -> bool:
 def validate_sentence(card: ConstraintCard, text: str) -> ValidationResult:
     """Check one sentence against pattern, vocabulary, and soft length."""
     normalized = _normalize(text)
-    words = _WORD_RE.findall(normalized)
+    words = CONTRACTION_WORD_RE.findall(normalized)
     length_limit = card.max_sentence_length + LENGTH_GRACE_WORDS
 
     matched_pattern = next(
@@ -275,7 +274,7 @@ def safe_template(card: ConstraintCard) -> str:
     vocabulary = [
         word
         for entry in card.vocabulary
-        for word in _WORD_RE.findall(_normalize(entry))
+        for word in CONTRACTION_WORD_RE.findall(_normalize(entry))
     ]
     if not vocabulary:
         vocabulary = ["it"]

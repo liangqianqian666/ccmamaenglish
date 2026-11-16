@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import pytest
 
+from ccmamaenglish.config import DEFAULT_TTS_VOICE_ID
 from ccmamaenglish.profiles.child_english import ChildEnglishProfile
 from ccmamaenglish.profiles.child_english.constraint_cards import (
     load_constraint_book,
@@ -16,6 +17,7 @@ from ccmamaenglish.profiles.child_english.constraint_cards import (
 from ccmamaenglish.profiles.child_english.voice_config import (
     DEFAULT_VOICE_CONFIG,
     DEFAULT_VOICE_ID,
+    VoiceConfig,
 )
 
 # Official cosyvoice-v3-flash system voices tagged 中文（普通话）+ 英文,
@@ -41,8 +43,26 @@ API_RATE_MAX = 2.0
 
 def test_default_voice_is_a_warm_female_candidate() -> None:
     assert DEFAULT_VOICE_CONFIG.voice_id == DEFAULT_VOICE_ID
+    assert DEFAULT_VOICE_ID == DEFAULT_TTS_VOICE_ID
     assert DEFAULT_VOICE_ID in CANDIDATE_VOICE_IDS
     assert DEFAULT_VOICE_ID != "longanyang"
+
+
+def test_tts_voice_env_overrides_the_neutral_default(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("TTS_VOICE", "custom-voice")
+
+    assert VoiceConfig().voice_id == "custom-voice"
+
+
+def test_profile_uses_the_tts_voice_env_override(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("TTS_VOICE", "custom-voice")
+    monkeypatch.delenv("CC_INITIAL_LEVEL_OVERRIDE", raising=False)
+
+    assert ChildEnglishProfile().on_session_start().voice.voice_id == "custom-voice"
 
 
 def test_default_speed_map_covers_levels_1_to_5() -> None:

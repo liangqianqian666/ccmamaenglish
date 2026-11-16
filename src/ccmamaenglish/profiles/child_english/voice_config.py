@@ -17,12 +17,15 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from types import MappingProxyType
 
+from ...config import DEFAULT_TTS_VOICE_ID, tts_voice_id
 from ..base import Voice, validate_level
 
 #: 龙媛 (longyuan_v3): 温暖治愈女, 35-40, cosyvoice-v3-flash, Beijing, zh+en.
 #: The official "warm healing" trait and maternal age band best match the
-#: "CC 妈妈" brief; Sisi's human audition is still pending.
-DEFAULT_VOICE_ID = "longyuan_v3"
+#: "CC 妈妈" brief; Sisi's human audition is still pending. The neutral default
+#: lives in ``ccmamaenglish.config`` so non-profile callers never import this
+#: module just for the voice id.
+DEFAULT_VOICE_ID = DEFAULT_TTS_VOICE_ID
 DEFAULT_PITCH = 1.0
 
 #: ADR targets: L1 0.6-0.7x, L2 0.7-0.8x, L3 0.8x, L4 0.9x, L5 1.0x.
@@ -47,7 +50,7 @@ class VoiceConfig:
     map falls back to the card speed, which keeps injected test configs simple.
     """
 
-    voice_id: str = DEFAULT_VOICE_ID
+    voice_id: str = field(default_factory=tts_voice_id)
     pitch: float = DEFAULT_PITCH
     speed_by_level: Mapping[int, float] = field(
         default_factory=lambda: CALIBRATED_SPEED_BY_LEVEL

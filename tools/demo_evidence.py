@@ -159,9 +159,13 @@ def _run_scripted_session() -> tuple[
             ai_text="Let's try a new game.",
         )
         # Thinking pause -> gentle scaffold; away -> re-prompt -> goodbye.
-        source.silence(3.0)
-        source.silence(30.0)
-        source.silence(30.0)
+        # The timer checkpoints are proactive-only; the 3s gap is also observed
+        # (as the real gateway does on speech onset), so it contributes to the
+        # report's actual silence total.
+        source.proactive_silence(3.0)
+        source.observe_silence(3.0)
+        source.proactive_silence(30.0)
+        source.proactive_silence(30.0)
         source.session_end()
     finally:
         logger.removeHandler(capture)

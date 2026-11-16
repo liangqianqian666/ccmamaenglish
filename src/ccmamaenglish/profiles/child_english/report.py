@@ -9,12 +9,12 @@ hands it over.
 
 from __future__ import annotations
 
-import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any
 
+from ..._util import WORD_RE, require_positive_int, require_positive_number
 from ...report_store import persist_parent_report
 from ..base import MIN_LEVEL, Mode
 from .signal_classifier import (
@@ -26,6 +26,8 @@ from .signal_classifier import (
 
 __all__ = [
     "ReportConfig",
+    "ReportInput",
+    "ReportTurn",
     "build_parent_report",
     "extract_english_words",
     "iso_utc",
@@ -35,8 +37,6 @@ __all__ = [
 
 DEFAULT_DOWNGRADE_STUCK_RATIO = 0.4
 DEFAULT_DOWNGRADE_MIN_TURNS = 10
-
-ENGLISH_WORD_RE = re.compile(r"[A-Za-z]+")
 
 #: PENDING is the classifier's "no committed child turn" value. The report
 #: schema names that case ``silence``.
@@ -64,18 +64,14 @@ class ReportConfig:
     downgrade_min_turns: int = DEFAULT_DOWNGRADE_MIN_TURNS
 
     def __post_init__(self) -> None:
-        ratio = self.downgrade_stuck_ratio
-        if isinstance(ratio, bool) or not isinstance(ratio, (int, float)):
-            raise TypeError("downgrade_stuck_ratio must be a number")
-        if not 0 < ratio <= 1:
+        ratio = require_positive_number(
+            self.downgrade_stuck_ratio, "downgrade_stuck_ratio"
+        )
+        if ratio > 1:
             raise ValueError(
                 "downgrade_stuck_ratio must be greater than 0 and at most 1"
             )
-        turns = self.downgrade_min_turns
-        if isinstance(turns, bool) or not isinstance(turns, int):
-            raise TypeError("downgrade_min_turns must be an int")
-        if turns <= 0:
-            raise ValueError("downgrade_min_turns must be a positive integer")
+        require_positive_int(self.downgrade_min_turns, "downgrade_min_turns")
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -114,109 +110,129 @@ def suggested_action(
     return "keep", None
 
 
+@dataclass(frozen=True)
+class ReportTurn:
+    """One child turn plus the reply metadata paired with it."""
+
+    turn: TurnRecord
+    ai_text: str = ""
+    ai_mode: Mode = "immersion"
+    ai_level: int = MIN_LEVEL
+
+
+@dataclass(frozen=True)
+class ReportInput:
+    """Everything ``build_parent_report`` needs, bundled in one value.
+
+    The profile collects its state into this value, so the report assembly
+    never grows a long parallel-argument list and cannot drift out of order.
+    """
+
+    session_id: str
+    child_id: str
+    started_at: float | None
+    ended_at: float | None
+    initial_level: int
+    final_level: int
+    turns: Sequence[ReportTurn]
+    silences: Sequence[SilenceRecord]
+    level_changes: Sequence[LevelChangeEvent]
+    stuck_count: int
+    scaffold_count: int
+    latency_samples: Sequence[float]
+    vocab_pool: Sequence[str]
+    parent_decision: str | None
+    parent_applied_at: float | None
+    config: ReportConfig
+
+
 def extract_english_words(transcripts: Sequence[str]) -> tuple[str, ...]:
     """Extract unique lowercase English words from child transcripts."""
     words = {
         word.casefold()
         for transcript in transcripts
-        for word in ENGLISH_WORD_RE.findall(transcript)
+        for word in WORD_RE.findall(transcript)
     }
     return tuple(sorted(words))
 
 
-def build_parent_report(
-    *,
-    session_id: str,
-    child_id: str,
-    started_at: float | None,
-    ended_at: float | None,
-    initial_level: int,
-    final_level: int,
-    turns: Sequence[TurnRecord],
-    silences: Sequence[SilenceRecord],
-    level_changes: Sequence[LevelChangeEvent],
-    stuck_count: int,
-    scaffold_count: int,
-    latency_samples: Sequence[float],
-    ai_texts: Sequence[str],
-    ai_modes: Sequence[Mode],
-    ai_levels: Sequence[int],
-    vocab_pool: Sequence[str],
-    parent_decision: str | None,
-    parent_applied_at: float | None,
-    config: ReportConfig,
-) -> dict[str, object]:
+def build_parent_report(payload: ReportInput) -> dict[str, object]:
     """Assemble the JSON-serializable Part A report.
 
-    ``ai_texts`` / ``ai_modes`` / ``ai_levels`` are aligned with ``turns``.
     Missing latency samples produce ``0`` (documented: no sample was reported,
     rather than an invented value).
     """
-    total_turns = len(turns)
+    total_turns = len(payload.turns)
     action, suggested_level = suggested_action(
-        stuck_count=stuck_count,
+        stuck_count=payload.stuck_count,
         total_turns=total_turns,
-        final_level=final_level,
-        config=config,
+        final_level=payload.final_level,
+        config=payload.config,
     )
 
-    ended = ended_at if ended_at is not None else started_at
-    started = started_at if started_at is not None else ended
+    ended = payload.ended_at if payload.ended_at is not None else payload.started_at
+    started = payload.started_at if payload.started_at is not None else ended
     duration = (
         int(round(ended - started))
         if started is not None and ended is not None
         else 0
     )
 
-    words = extract_english_words([turn.transcript for turn in turns])
-    pool = {word.casefold() for word in vocab_pool}
+    words = extract_english_words(
+        [entry.turn.transcript for entry in payload.turns]
+    )
+    pool = {word.casefold() for word in payload.vocab_pool}
     avg_latency = (
-        int(round(sum(latency_samples) / len(latency_samples)))
-        if latency_samples
+        int(round(sum(payload.latency_samples) / len(payload.latency_samples)))
+        if payload.latency_samples
         else 0
     )
 
     report_turns: list[dict[str, object]] = []
-    for index, turn in enumerate(turns):
-        signal = turn.signal
+    for entry in payload.turns:
+        signal = entry.turn.signal
         report_turns.append(
             {
-                "seq": turn.seq,
-                "child_text": turn.transcript,
+                "seq": entry.turn.seq,
+                "child_text": entry.turn.transcript,
                 "child_signal": _SIGNAL_TO_REPORT[signal],
-                "ai_text": ai_texts[index],
-                "ai_mode": ai_modes[index],
-                "ai_level": ai_levels[index],
+                "ai_text": entry.ai_text,
+                "ai_mode": entry.ai_mode,
+                "ai_level": entry.ai_level,
                 "is_stuck_highlight": signal in _STUCK_SIGNALS,
             }
         )
 
     events = [
         {**event.as_dict(), "at": iso_utc(event.at)}
-        for event in level_changes
+        for event in payload.level_changes
     ]
 
     return {
         "session": {
-            "session_id": session_id,
-            "child_id": child_id,
+            "session_id": payload.session_id,
+            "child_id": payload.child_id,
             "started_at": iso_utc(started) if started is not None else None,
             "ended_at": iso_utc(ended) if ended is not None else None,
             "duration_seconds": duration,
-            "initial_level": initial_level,
-            "final_level": final_level,
+            "initial_level": payload.initial_level,
+            "final_level": payload.final_level,
             "suggested_action": action,
             "suggested_level": suggested_level,
         },
         "metrics": {
             "total_turns": total_turns,
-            "fluent_count": _count(turns, TurnSignal.FLUENT),
-            "chinese_fluent_count": _count(turns, TurnSignal.PARTIAL_SUCCESS),
-            "help_request_count": _count(turns, TurnSignal.HELP),
-            "stuck_count": stuck_count,
-            "scaffold_count": scaffold_count,
+            "fluent_count": _count(payload.turns, TurnSignal.FLUENT),
+            "chinese_fluent_count": _count(
+                payload.turns, TurnSignal.PARTIAL_SUCCESS
+            ),
+            "help_request_count": _count(payload.turns, TurnSignal.HELP),
+            "stuck_count": payload.stuck_count,
+            "scaffold_count": payload.scaffold_count,
             "avg_response_latency_ms": avg_latency,
-            "silence_total_ms": int(round(sum(s.duration for s in silences) * 1000)),
+            "silence_total_ms": int(
+                round(sum(s.duration for s in payload.silences) * 1000)
+            ),
             "vocab_unique": len(words),
             "vocab_target_hit": sum(1 for word in words if word in pool),
             "level_change_events": events,
@@ -225,15 +241,15 @@ def build_parent_report(
         "turns": report_turns,
         "parent_action": {
             "suggested_action": action,
-            "parent_decision": parent_decision,
+            "parent_decision": payload.parent_decision,
             "applied_at": (
-                iso_utc(parent_applied_at)
-                if parent_applied_at is not None
+                iso_utc(payload.parent_applied_at)
+                if payload.parent_applied_at is not None
                 else None
             ),
         },
     }
 
 
-def _count(turns: Sequence[TurnRecord], signal: TurnSignal) -> int:
-    return sum(1 for turn in turns if turn.signal is signal)
+def _count(turns: Sequence[ReportTurn], signal: TurnSignal) -> int:
+    return sum(1 for entry in turns if entry.turn.signal is signal)

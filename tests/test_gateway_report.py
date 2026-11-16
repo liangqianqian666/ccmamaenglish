@@ -116,7 +116,9 @@ def test_child_report_pairs_the_gateway_reply_and_average_ttft() -> None:
 
     report = profile.build_parent_report()
 
-    assert report["turns"][0]["ai_text"] == "A cat! A cat!"
+    # Only the first assistant reply after the turn is paired; the extra
+    # assistant message must not be appended to the child turn.
+    assert report["turns"][0]["ai_text"] == "A cat!"
     assert report["metrics"]["avg_response_latency_ms"] == 600
 
 

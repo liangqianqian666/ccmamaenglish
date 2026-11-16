@@ -50,6 +50,7 @@ class ScriptedProfile:
         self._start = start_instruction or _instruction()
         self.silence_instruction = silence_instruction
         self.silence_durations: list[float] = []
+        self.observed_silences: list[float] = []
         self.utterances: list[Utterance] = []
         self.end_count = 0
         self.barge_in_count = 0
@@ -61,6 +62,9 @@ class ScriptedProfile:
 
     def on_utterance(self, utterance: Utterance) -> None:
         self.utterances.append(utterance)
+
+    def observe_silence(self, duration: float) -> None:
+        self.observed_silences.append(duration)
 
     def on_silence(self, duration: float) -> TurnInstruction | None:
         self.silence_durations.append(duration)
@@ -347,7 +351,116 @@ def test_speech_onset_after_a_long_gap_never_ends_the_reengaged_child() -> None:
     # The child speaks again after a 38s gap: this is re-engagement, not away.
     agent.on_user_state_changed(_state("listening", "speaking", at=50.0))
 
-    assert profile.silence_durations == [38.0]
+    # Speech onset is classification only: it must never call the proactive
+    # ``on_silence`` path or act on its instruction.
+    assert profile.observed_silences == [38.0]
+    assert profile.silence_durations == []
     assert speaker.spoken == []
     assert end_requester.calls == 0
     assert profile.end_count == 0
+
+
+def test_framework_away_event_reports_an_observed_gap_without_speaking() -> None:
+    profile = ScriptedProfile(
+        silence_instruction=_instruction(
+            proactive_text="Bye bye!", end_session=True
+        )
+    )
+    speaker = Speaker()
+    end_requester = EndRequester()
+    agent = _agent(profile, speaker=speaker, end_requester=end_requester)
+
+    agent.on_user_state_changed(_state("listening", "speaking", at=10.0))
+    agent.on_user_state_changed(_state("speaking", "listening", at=12.0))
+    # A >=30s framework away transition is still only an observation.
+    agent.on_user_state_changed(_state("listening", "away", at=60.0))
+
+    assert profile.observed_silences == [48.0]
+    assert profile.silence_durations == []
+    assert speaker.spoken == []
+    assert end_requester.calls == 0
+    assert profile.end_count == 0
+
+    # The speech onset that ends the same absence reports only the delta, so
+    # the gateway never counts the same interval twice.
+    agent.on_user_state_changed(_state("away", "speaking", at=70.0))
+    assert profile.observed_silences == [48.0, 10.0]
+
+
+def test_a_sixty_second_absence_reports_sixty_seconds_not_timer_checkpoints() -> None:
+    async def run() -> None:
+        sleep = ManualSleep()
+        lifecycle = SessionLifecycleConfig()
+        profile = ChildEnglishProfile(
+            initial_level_override=2,
+            lifecycle_config=lifecycle,
+            clock=lambda: 100.0,
+        )
+        agent = _agent(
+            profile,
+            speaker=Speaker(),
+            sleep=sleep,
+            lifecycle=lifecycle,
+        )
+
+        agent.on_user_state_changed(_state("listening", "speaking", at=0.0))
+        agent.on_user_state_changed(_state("speaking", "listening", at=1.0))
+        await _complete_turn(agent)
+        await _settle()
+
+        # The 2.5s/30s checkpoints are proactive-only.
+        sleep.fire(2.5)
+        await _settle()
+        sleep.fire(30.0)
+        await _settle()
+
+        # The child re-engages after a real 60s gap: that is the only observed
+        # silence, so the report must not add the timer checkpoints.
+        agent.on_user_state_changed(_state("listening", "speaking", at=61.0))
+
+        metrics = profile.build_parent_report()["metrics"]
+        assert metrics["silence_total_ms"] == 60000
+
+    asyncio.run(run())
+
+
+def test_a_long_framework_gap_does_not_rotate_the_topic_or_arm_a_goodbye() -> None:
+    async def run() -> None:
+        sleep = ManualSleep()
+        lifecycle = SessionLifecycleConfig()
+        profile = ChildEnglishProfile(
+            initial_level_override=2,
+            lifecycle_config=lifecycle,
+            clock=lambda: 100.0,
+        )
+        speaker = Speaker()
+        end_requester = EndRequester()
+        agent = _agent(
+            profile,
+            speaker=speaker,
+            end_requester=end_requester,
+            sleep=sleep,
+            lifecycle=lifecycle,
+        )
+
+        start = profile.on_session_start()
+        await _complete_turn(agent, "这是苹果。")
+        await _settle()
+        topic_after_turn = profile.on_turn_end().topic_hint
+
+        # Speech stops, then the child returns after a 45s gap. The gap is
+        # classified but must not trigger the away re-prompt/goodbye path.
+        agent.on_user_state_changed(_state("speaking", "listening", at=10.0))
+        agent.on_user_state_changed(_state("listening", "speaking", at=55.0))
+        await _settle()
+
+        assert profile.session_ended is False
+        assert profile.on_turn_end().topic_hint == topic_after_turn
+        # The topic is still the original cold-start activity, not rotated.
+        assert topic_after_turn == start.topic_hint
+        # A later away silence starts with a re-prompt, never a goodbye.
+        reprompt = profile.on_silence(30.0)
+        assert reprompt is not None and reprompt.end_session is False
+        assert speaker.spoken == []
+
+    asyncio.run(run())

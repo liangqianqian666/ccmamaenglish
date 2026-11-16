@@ -119,8 +119,8 @@
   - 结论：WebSocket / HTTP / Python SDK 均为 `rate` float **倍率**，默认 `1.0`，范围 `[0.5, 2.0]`；插件 `speech_rate` 是死字段，不发送。
 - [x] `[决策]` 建立 Level→speed 映射：把 B1 的 0.6–1.0x 换算成实际参数值，回填 B1 表。
   - 结论：`0.65 / 0.75 / 0.8 / 0.9 / 1.0`，直接作为 `rate`；与约束卡速度一致。
-- [x] `[查证]` 枚举 CosyVoice 预置音色，按 B2 标准试听，筛出 3 个候选。
-  - 结论：从 `cosyvoice-v3-flash` 的"中文（普通话）+ 英文"成年女声中筛出 `longyingling_v3` / `longyuan_v3` / `longwan_v3`；官方气质标签分别为温和共情、温暖治愈、细腻柔声。人工听感仍待 Sisi。
+- [ ] `[查证]` 枚举 CosyVoice 预置音色，按 B2 标准试听，筛出 3 个候选。
+  - 部分完成（2026-11-16）：票 05 的 desk research 只产出 **docs-only shortlist**：从 `cosyvoice-v3-flash` 的"中文（普通话）+ 英文"成年女声中按官方气质标签列出 `longyingling_v3` / `longyuan_v3` / `longwan_v3`（温和共情 / 温暖治愈 / 细腻柔声）。**Sisi 尚未亲耳试听/审核**，因此本项不勾选；代码暂以 `longyuan_v3` 作为默认占位。
 - [ ] `[查证]` 用一段**中英混读测试句**（如 "Red apple! 红色的苹果。"）对比候选音色，选定 `voice_id`。
   - **[人工]** 三条候选的测试句 WAV 已真实合成到 `ccmamaenglish-notes/voice_auditions/`；代码暂定 `longyuan_v3`，最终由 Sisi 亲耳选定。
 - [x] `[实现]` 把 `voice_id` + 语速映射表写入 `ChildEnglishProfile` 配置。
