@@ -9,6 +9,8 @@
 - **票 01 环境与凭证就绪**：五项真实调用全部通过（LiveKit / Paraformer / Qwen / CosyVoice / Silero VAD）。
 - **票 02 管线 + AgentProfile seam**：链式语音管线已跑通（合成房间端到端验证），网关只依赖
   `AgentProfile` 抽象；`StubProfile` + 假事件源测试 harness 已就位。下一批前沿：03 / 04 / 12。
+- **票 12 静默屏 H5 孩子端（Demo）**：单文件页面 + 同源 `/token` 签发已实现并由离线测试覆盖；
+  真机扫码、麦克风授权与真实对话仍待人工验收。
 
 ## 技术栈
 
@@ -110,6 +112,68 @@ AGENT_PROFILE=ccmamaenglish.profiles.stub:StubProfile
 `on_silence` / `on_barge_in` / `on_turn_end` / `on_session_end`），供后续票替换为真实
 状态机。约束卡通过 `AgentProfile.get_constraint_card(level)` 暴露给网关侧校验器。
 
+## H5 孩子端（静默屏 Demo）
+
+最小客户端，无 npm / 无构建：
+
+- `web/h5/index.html`：单文件页面。只有一个开始/暂停按钮和一张静止 SVG 画面；DOM 中没有任何
+  对话、字幕或转写文字。启动时的状态只用按钮图标与 `aria-label` 表达，错误只写 console。
+  唯一的第三方依赖是固定版本的 `livekit-client@2.24.1` UMD（jsDelivr，带 SRI）。
+- `tools/h5_demo.py`：Python 标准库 HTTP 服务，同源提供页面和 `/token`。它不属于安装包，也不在
+  网关的依赖倒置扫描范围内。
+
+### 运行
+
+```bash
+# 终端 1：Agent worker（自动派发到孩子加入的房间）
+.venv/bin/cc-agent dev
+
+# 终端 2：页面 + token 端点（默认 http://127.0.0.1:8000）
+.venv/bin/python tools/h5_demo.py
+```
+
+手机上的 `getUserMedia` 要求安全上下文（HTTPS；`http://<局域网 IP>` 不行）。任选一种方式把
+本机 `8000` 端口变成 HTTPS：
+
+```bash
+# A. Cloudflare Quick Tunnel（无需账号，进程退出 URL 失效）
+brew install cloudflared
+cloudflared tunnel --url http://localhost:8000
+
+# B. Tailscale Serve（Mac 与手机在同一 tailnet，证书自动）
+tailscale serve --bg localhost:8000
+
+# C. mkcert + 局域网 IP（不依赖外网；手机需安装并信任根证书）
+#    mkcert 192.168.x.y 生成证书后：
+CC_H5_CERT=192.168.x.y.pem CC_H5_KEY=192.168.x.y-key.pem CC_H5_PORT=8443 \
+  .venv/bin/python tools/h5_demo.py
+```
+
+生成二维码（用系统相机扫码，**不要用微信扫**；若落进微信内置浏览器，用 `...` → 在 Safari/浏览器
+打开）：
+
+```bash
+brew install qrencode
+qrencode -t ANSIUTF8 "https://<tunnel-host>/?k=<CC_H5_GATE>"
+```
+
+Token 端点行为：每次请求签发一个 **15 分钟**、仅能加入**服务启动时生成的那一个房间**、
+`can_publish_sources=["microphone"]`、可订阅但不可发数据的 token。房间和 identity 全部由服务端
+生成，客户端传 `room` / `identity` 参数会被忽略，也不返回 CORS 头。设置 `CC_H5_GATE` 后，
+`/token` 必须带匹配的 `?k=`（共享口令，不是账号体系；Demo 结束请关闭隧道）。可选变量：
+`CC_H5_HOST`（默认 `127.0.0.1`）、`CC_H5_PORT`（默认 `8000`）、`CC_H5_CERT` / `CC_H5_KEY`（同时
+设置才启用 TLS）。
+
+### 真机人工检查清单
+
+- [ ] 用系统相机扫码，在 Safari / Chrome 打开（地址栏是 HTTPS，非微信 webview）。
+- [ ] 点开始后出现系统麦克风授权；拒绝后需到浏览器设置里重置。
+- [ ] 开始后橙色麦克风指示出现，能听到 AI 回复；若首声无声，再点一次开始（resume 会在手势内
+      重新调用 `room.startAudio()`）。
+- [ ] 暂停后麦克风指示熄灭、AI 本地静音；再开始可继续同一段会话。
+- [ ] 全程页面无任何对话/字幕文字；静止画面不闪烁。
+- [ ] 演示时关闭 iPhone 自动锁屏（或 Guided Access）、静音拨片关闭、音量调高。
+
 ## 测试
 
 ```bash
@@ -130,6 +194,9 @@ src/ccmamaenglish/
   gateway/             # LiveKit Agents worker（cc-agent）
 tests/
   support/             # 假事件源测试 harness
+tools/
+  h5_demo.py           # 票 12：静态页 + 同源 /token（stdlib server）
+web/h5/index.html      # 票 12：单文件静默屏孩子端
 pyproject.toml
 .env.example
 samples/               # 本地生成，不进版本库
