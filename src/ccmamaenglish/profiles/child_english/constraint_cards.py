@@ -12,13 +12,12 @@ the :class:`ChildEnglishProfile` orchestrator decides when to use them.
 
 from __future__ import annotations
 
-import json
 from collections.abc import Mapping
 from dataclasses import dataclass
-from importlib import resources
 from pathlib import Path
 from typing import Any
 
+from ..._util import load_file_json, load_package_json, positive_int_field, positive_number_field
 from ..base import ConstraintCard, MAX_LEVEL, MIN_LEVEL, validate_level
 
 DATA_PACKAGE = "ccmamaenglish.profiles.child_english"
@@ -107,18 +106,6 @@ def _require_list(value: Any, field: str) -> tuple[str, ...]:
     return tuple(value)
 
 
-def _require_positive_int(value: Any, field: str) -> int:
-    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
-        raise ValueError(f"{field} must be a positive integer")
-    return value
-
-
-def _require_positive_number(value: Any, field: str) -> float:
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
-        raise ValueError(f"{field} must be a positive number")
-    return float(value)
-
-
 def _require_text(value: Any, field: str) -> str:
     if not isinstance(value, str) or not value:
         raise ValueError(f"{field} must be a non-empty string")
@@ -141,10 +128,10 @@ def _parse_level(level_key: str, raw: Any) -> LevelSpec:
         vocabulary=_require_list(
             raw.get("vocabulary"), f"level {level}.vocabulary"
         ),
-        max_sentence_length=_require_positive_int(
+        max_sentence_length=positive_int_field(
             raw.get("max_sentence_length"), f"level {level}.max_sentence_length"
         ),
-        speed=_require_positive_number(raw.get("speed"), f"level {level}.speed"),
+        speed=positive_number_field(raw.get("speed"), f"level {level}.speed"),
         expected_response=_require_text(
             raw.get("expected_response"), f"level {level}.expected_response"
         ),
@@ -200,14 +187,9 @@ def _parse(raw: Any) -> ConstraintBook:
 def load_constraint_book(path: str | Path | None = None) -> ConstraintBook:
     """Load cards from ``path`` or from this package's bundled JSON."""
     if path is None:
-        text = resources.files(DATA_PACKAGE).joinpath(DATA_FILE).read_text(
-            encoding="utf-8"
+        raw = load_package_json(
+            DATA_PACKAGE, DATA_FILE, label="constraint card data"
         )
     else:
-        text = Path(path).read_text(encoding="utf-8")
-
-    try:
-        raw = json.loads(text)
-    except json.JSONDecodeError as error:
-        raise ValueError(f"constraint card data is not valid JSON: {error}") from error
+        raw = load_file_json(path, label="constraint card data")
     return _parse(raw)

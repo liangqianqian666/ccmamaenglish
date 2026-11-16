@@ -20,6 +20,14 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 LIVEKIT_VARS = ("LIVEKIT_URL", "LIVEKIT_API_KEY", "LIVEKIT_API_SECRET")
 DASHSCOPE_VARS = ("DASHSCOPE_API_KEY",)
 
+#: Neutral home for CC Mama's default TTS voice.
+#:
+#: The profile owns the per-level speed map; this constant is the single voice
+#: identity used by the profile default, ``EchoProfile`` and ``verify tts``.
+#: ``TTS_VOICE`` overrides it without importing a concrete profile module.
+DEFAULT_TTS_VOICE_ID = "longyuan_v3"
+TTS_VOICE_ENV = "TTS_VOICE"
+
 
 class MissingEnvError(RuntimeError):
     """Raised when required environment variables are absent."""
@@ -50,6 +58,11 @@ def require_env(*names: str, env_file: Path | None = None) -> dict[str, str]:
 def env_value(name: str, default: str) -> str:
     """Read an optional variable, falling back to ``default`` when unset/empty."""
     return os.environ.get(name) or default
+
+
+def tts_voice_id() -> str:
+    """Return the configured TTS voice id (``TTS_VOICE`` or the neutral default)."""
+    return env_value(TTS_VOICE_ENV, DEFAULT_TTS_VOICE_ID)
 
 
 def ssl_context() -> ssl.SSLContext:

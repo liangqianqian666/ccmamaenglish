@@ -42,11 +42,19 @@
 
 | 信号 | 分类 |
 |---|---|
-| 英文正确应答 | 对答如流 |
-| 中文流利应答（听懂未产出英文） | 部分成功 → 温柔引出英文 |
+| 英文应答（非空、非填充词、置信度可接受） | 对答如流 |
+| 中文流利应答（听懂未产出英文） | 部分成功 → 下一轮一次性温柔引出英文 |
 | 中文求助词（"我不知道/帮我"） | 卡壳 |
 | 单次静默 | pending |
 | 连续 N 次静默 / 长首响延迟 / 低置信度 | 卡壳 |
+| 纯填充词（um/uh/hmm/ah/oh）或纯空白 | pending（不算对答如流） |
+
+- **正确性口径（诚实说明）**：无音频分类器**无法判断语义正确性**。`FLUENT` 只是近似——
+  英文转写非空、非填充词、且 ASR 置信度不低于阈值；它不等于"答案语义正确"。本切片不引入
+  LLM judge，语义正确性留给后续评估/人工。
+- **部分成功引导**：分类为 `PARTIAL_SUCCESS` 后，**下一轮** `TurnInstruction.system_prompt`
+  追加一条与该 Level 匹配的提示（先肯定孩子听懂了，再温柔邀请用英文说出同样内容，L1 一个
+  单词 … L5 两三句）。它一次性出现，不升级支架阶梯、不改变 Level、不计入卡壳。
 
 ### 2.3 双模态 + 三级阶梯
 
@@ -60,6 +68,11 @@
 开场问候 → 循环对话 → **长静默自动温柔收尾** → 生成家长报告。
 
 - **阈值分层**：卡壳静默 2–3s 触发支架；走开静默 ≥30s（且重抛话题无效）才收尾。避免把"思考"误判成"离开"。
+- **两条静默 seam**：
+  - `observe_silence(时长)`：语音起始 gap / 框架 `away` 事件；只做分类、累计**真实**静默、
+    记录 stuck/ladder 意图，**永不**主动说话、换话题、告别或结束会话。
+  - `on_silence(时长)`：网关 2.5s/30s 定时器专用；返回 `TurnInstruction` 时网关**总是**执行
+    （说 `proactive_text`，`end_session` 时结束）。定时检查点**不计入**静默总时长。
 
 ---
 
@@ -88,7 +101,7 @@ Silero VAD 断句 → ASR(Paraformer) → LLM(Qwen) → 校验/重写 → TTS(Co
 
 ```
 网关 → Profile（事件）：
-  on_utterance(转写, 置信度, 起止时间) / on_silence(时长) / on_barge_in()
+  on_utterance(转写, 置信度, 起止时间) / observe_silence(时长) / on_silence(时长) / on_barge_in()
   on_turn_end() / on_session_start() / on_session_end()
   on_assistant_utterance(回复文本) / record_response_latency(首响毫秒)
 
@@ -127,14 +140,14 @@ Profile → 网关（指令）：
 1. **已定（票 11）——家长报告精确字段：**
    - 顶层固定五块：`session` / `metrics` / `level_change_events` / `turns` / `parent_action`；全部 JSON 可序列化，只含文本与指标，**不含音频**。
    - `session`：`session_id`、`child_id`（MVP 单孩子可配置）、`started_at`/`ended_at`（ISO8601 UTC）、`duration_seconds`、`initial_level`/`final_level`、`suggested_action`（`keep` / `suggest_downgrade`）、`suggested_level`（int | null）。
-   - `metrics`：`total_turns`、`fluent_count`、`chinese_fluent_count`、`help_request_count`、`stuck_count`、`scaffold_count`、`avg_response_latency_ms`（无样本时为 0）、`silence_total_ms`、`vocab_unique`、`vocab_target_hit`、`level_change_events`。
+   - `metrics`：`total_turns`、`fluent_count`、`chinese_fluent_count`、`help_request_count`、`stuck_count`、`scaffold_count`、`avg_response_latency_ms`（无样本时为 0）、`silence_total_ms`（**只累计 `observe_silence` 的真实 gap**；网关 2.5s/30s 定时检查点不计入，避免 60s 缺席报成 62.5s）、`vocab_unique`、`vocab_target_hit`、`level_change_events`。
    - `level_change_events[]`：`at`（ISO8601）、`from`/`to`（1–5）、`reason`（`auto_upgrade` / `parent_downgrade`）。
-   - `turns[]`（MVP 全量存）：`seq`、`child_text`、`child_signal`（`fluent` / `partial_success` / `help` / `stuck` / `silence`，分类器 `pending` 映射为 `silence`）、`ai_text`、`ai_mode`（`immersion` / `scaffolding`）、`ai_level`（1–5）、`is_stuck_highlight`。
+   - `turns[]`（MVP 全量存）：`seq`、`child_text`、`child_signal`（`fluent` / `partial_success` / `help` / `stuck` / `silence`，分类器 `pending` 映射为 `silence`）、`ai_text`、`ai_mode`（`immersion` / `scaffolding`）、`ai_level`（1–5）、`is_stuck_highlight`。`ai_text` **只配对 `on_turn_end` 之后的第一条 assistant 回复**；问候/支架/重抛/告别等主动语音与额外 assistant 消息不追加到孩子轮次。
    - `parent_action`：`suggested_action`、`parent_decision`（`downgrade` / `keep` | null）、`applied_at`（ISO8601 | null）。
    - 建议规则：`stuck_count / max(total_turns, 1) ≥ 0.4` 且 `total_turns ≥ 10` → 建议降 1 级（下限 L1），否则 `keep`；阈值由 `ReportConfig` 配置。
    - 词汇口径：孩子转写按正则 `[A-Za-z]+` 提取、小写去重得 `vocab_unique`；与最终 Level 词汇池交集得 `vocab_target_hit`。
    - 状态：`ChildEnglishProfile.dump_state()` / `load_state()` 可 JSON 往返并继续同一会话；报告在 `on_session_end` 后由 `build_parent_report()` 一次生成。网关仅在 `CC_REPORT_PATH` 或 `CC_REPORT_DIR` 配置时落盘，默认仅日志、不写入仓库。
-2. CosyVoice 具体音色 ID + 语速映射表。
+2. CosyVoice 具体音色 ID + 语速映射表。**暂定**：默认音色 `longyuan_v3` 定义在 `src/ccmamaenglish/config.py:DEFAULT_TTS_VOICE_ID`（`TTS_VOICE` 可覆盖，`voice_config.py` 消费）；L1–L5 速度映射在 `voice_config.py`。Sisi 的人工试听/审核仍未完成，属人工验收项。
 3. **已定（票 07）——自纠重写阈值 / 提示词：**
    - **三维校验**：① 句型——句子须完整匹配约束卡的某个槽位模式（`[n]` 等槽位匹配 1–3 个词，`...` 为开放尾）；② 词汇池——内容词须命中该级词汇池，允许简单复数 / 过去式 / `-ing` 变形；冠词、代词、be/do 等功能词及句型骨架词放行；③ 句长——**软边界**：`max_sentence_length + 2` 词才判越界，不做逐句数字截断（避免电报腔）。
    - **一次重写**：任一维越界 → 注入式异步 rewriter 至多调用一次；prompt 携带约束卡的全部句型、词汇池、句长上限与越界原句，要求只返回一句、无解释。

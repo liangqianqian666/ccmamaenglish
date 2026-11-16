@@ -61,6 +61,7 @@ from .constraints import (
     SentenceRewriter,
 )
 from .metrics import DEFAULT_WINDOW_TURNS, TARGET_TTFT_MS, TurnLatencyCollector
+from .silence import SilenceScheduler, SilenceTracker
 
 logger = logging.getLogger(__name__)
 
@@ -109,57 +110,6 @@ def build_turn_handling() -> TurnHandlingOptions:
             "discard_audio_if_uninterruptible": True,
         },
     }
-
-
-class SilenceTracker:
-    """Derive observed silence durations from user speech-state transitions.
-
-    The tracker only records timestamps and reports elapsed seconds. Silence
-    *policy* (how long counts as a prompt, a stuck signal, or session end)
-    belongs to the profile tickets, not to the gateway.
-    """
-
-    def __init__(self) -> None:
-        self._speech_started_at: float | None = None
-        self._speech_ended_at: float | None = None
-
-    @property
-    def speech_started_at(self) -> float | None:
-        return self._speech_started_at
-
-    @property
-    def speech_ended_at(self) -> float | None:
-        return self._speech_ended_at
-
-    @property
-    def is_speaking(self) -> bool:
-        """True between a speech onset and the matching speech stop."""
-        return self._speech_started_at is not None and self._speech_ended_at is None
-
-    def speech_started(self, at: float) -> float | None:
-        """Record a speech onset.
-
-        Returns the gap since the previous speech ended when the child is
-        resuming after a turn, and ``None`` for the first turn.
-        """
-        gap: float | None = None
-        if self._speech_started_at is not None and self._speech_ended_at is not None:
-            gap = max(0.0, at - self._speech_ended_at)
-        self._speech_started_at = at
-        self._speech_ended_at = None
-        return gap
-
-    def speech_stopped(self, at: float) -> None:
-        self._speech_ended_at = at
-
-    def away(self, at: float) -> float:
-        """Observed silence when the child goes away, measured from last speech."""
-        reference = self._speech_ended_at
-        if reference is None:
-            reference = self._speech_started_at
-        if reference is None:
-            reference = at
-        return max(0.0, at - reference)
 
 
 class TtsEngineCache:
@@ -278,9 +228,13 @@ class GatewayAgent(Agent):
         # checkpoints; the profile still decides what (if anything) to say.
         self._lifecycle = session_lifecycle or SessionLifecycleConfig.from_env()
         self._sleep = sleep or asyncio.sleep
-        self._scaffold_task: asyncio.Task[None] | None = None
-        self._away_task: asyncio.Task[None] | None = None
-        self._silence_epoch = 0
+        self._scheduler = SilenceScheduler(
+            lifecycle=self._lifecycle,
+            sleep=self._sleep,
+            is_current=self._silence_is_current,
+            agent_is_speaking=self._agent_is_speaking,
+            speak=self._speak_silence,
+        )
         self._turns_completed = 0
         # Conversation items feed two report signals: the assistant reply text
         # and the TTFT sample the latency collector already measures.
@@ -344,10 +298,10 @@ class GatewayAgent(Agent):
             self._cancel_silence_watch()
             gap = self._silence.speech_started(event.created_at)
             if gap is not None:
-                # Classification only: the child is already re-engaging, so a
-                # proactive/end instruction derived from this gap is never
-                # acted on. Ending here would hang up on a child who just spoke.
-                self._profile.on_silence(gap)
+                # Classification only: never the proactive timer path. The
+                # profile records the actual gap and updates its signals, but
+                # cannot speak, re-prompt, rotate the topic or end the session.
+                self._profile.observe_silence(gap)
             if self._agent_is_speaking():
                 # Candidate only: the profile hears about it once the turn
                 # commits in ``on_user_turn_completed``.
@@ -359,13 +313,12 @@ class GatewayAgent(Agent):
 
         if event.new_state == "away":
             # Classification only: the timer scheduler is authoritative for
-            # proactive speech, so a framework away event cannot double-fire.
-            # Away-threshold durations are skipped entirely: reporting them
-            # here could race the timer and flip the profile's re-prompt state
-            # before the timer itself reports the away window.
-            duration = self._silence.away(event.created_at)
-            if duration < self._lifecycle.away_silence_seconds:
-                self._profile.on_silence(duration)
+            # proactive speech, so a framework away event can never re-prompt,
+            # rotate the topic or end the session. Long gaps are reported too;
+            # the tracker reports only the unreported delta of an episode.
+            self._profile.observe_silence(
+                self._silence.away(event.created_at)
+            )
 
     def on_conversation_item(self, event: ConversationItemAddedEvent) -> None:
         """Feed finalized chat items to the profile's report signals.
@@ -406,68 +359,19 @@ class GatewayAgent(Agent):
         """
         if self._session_ending:
             return
-        try:
-            loop = asyncio.get_running_loop()
-        except RuntimeError:
-            return
-        self._cancel_silence_watch()
-        epoch = self._silence_epoch
-        self._scaffold_task = loop.create_task(self._scaffold_watch(epoch))
-        self._away_task = loop.create_task(self._away_watch(epoch))
+        self._scheduler.start()
 
     def _cancel_silence_watch(self) -> None:
         """Cancel every pending checkpoint and invalidate in-flight ones."""
-        self._silence_epoch += 1
-        scaffold, away = self._scaffold_task, self._away_task
-        self._scaffold_task = None
-        self._away_task = None
-        for task in (scaffold, away):
-            if task is not None and not task.done():
-                task.cancel()
+        self._scheduler.cancel()
 
     def _silence_is_current(self, epoch: int) -> bool:
         """True when this episode is still unanswered and no one is speaking."""
         return (
-            epoch == self._silence_epoch
+            self._scheduler.epoch_is_current(epoch)
             and not self._session_ending
             and not self._silence.is_speaking
         )
-
-    async def _scaffold_watch(self, epoch: int) -> None:
-        """At the scaffold threshold, offer a gentle prompt (never an end)."""
-        try:
-            await self._sleep(self._lifecycle.scaffold_silence_seconds)
-            if not self._silence_is_current(epoch) or self._agent_is_speaking():
-                return
-            await self._speak_silence(self._lifecycle.scaffold_silence_seconds)
-        except asyncio.CancelledError:
-            return
-
-    async def _away_watch(self, epoch: int) -> None:
-        """At the away threshold, re-prompt once, then arm the goodbye window."""
-        try:
-            await self._sleep(self._lifecycle.away_silence_seconds)
-            if not self._silence_is_current(epoch):
-                return
-            # The scaffold checkpoint is long past; drop a stalled duplicate.
-            self._cancel_scaffold_task()
-            await self._speak_silence(self._lifecycle.away_silence_seconds)
-            if not self._silence_is_current(epoch):
-                return
-            # Re-prompt spoken. Give the child one more full away window; a
-            # speech onset cancels this task before it can say goodbye.
-            await self._sleep(self._lifecycle.away_silence_seconds)
-            if not self._silence_is_current(epoch):
-                return
-            await self._speak_silence(self._lifecycle.away_silence_seconds)
-        except asyncio.CancelledError:
-            return
-
-    def _cancel_scaffold_task(self) -> None:
-        task = self._scaffold_task
-        self._scaffold_task = None
-        if task is not None and not task.done():
-            task.cancel()
 
     async def _speak_silence(self, duration: float) -> None:
         """Ask the profile, then apply and speak any proactive instruction."""
@@ -518,8 +422,15 @@ class GatewayAgent(Agent):
         return report
 
     async def _session_say(self, text: str) -> None:
-        """Default speaker: wait for the fixed text to play out."""
-        handle = self.session.say(text, allow_interruptions=True)
+        """Default speaker: wait for the fixed text to play out.
+
+        ``add_to_chat_ctx=False`` keeps proactive speech (greeting, scaffold,
+        re-prompt, goodbye) out of the conversation item stream, so it can
+        never be paired with a child turn in the parent report.
+        """
+        handle = self.session.say(
+            text, allow_interruptions=True, add_to_chat_ctx=False
+        )
         await handle
 
     async def _end_session_and_job(self) -> None:

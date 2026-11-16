@@ -143,6 +143,9 @@ class StubProfile:
     def on_utterance(self, utterance: Utterance) -> None:
         self._record(EventLogEntry(EventName.UTTERANCE, utterance=utterance))
 
+    def observe_silence(self, duration: float) -> None:
+        self._record(EventLogEntry(EventName.SILENCE, duration=duration))
+
     def on_silence(self, duration: float) -> TurnInstruction | None:
         self._record(EventLogEntry(EventName.SILENCE, duration=duration))
         return None

@@ -221,6 +221,9 @@ def test_partial_success_is_positive_and_never_escalates() -> None:
     """Documented choice: a Chinese answer shows understanding, so it breaks the
     stuck run and fires no intervention (like a fluent reset), while only a
     fluent answer drives the level auto-upgrade.
+
+    The next instruction carries one-shot English elicitation guidance (ADR
+    §2.2 / user story 16); that is an appended hint, not a ladder step.
     """
     profile, source = _source()
     start = source.session_start()
@@ -233,7 +236,8 @@ def test_partial_success_is_positive_and_never_escalates() -> None:
     assert profile.ladder_step is LadderStep.NONE
     assert profile.scaffold_count == 1
     assert "Scaffolding step" not in partial.system_prompt
-    assert partial.system_prompt == start.system_prompt
+    assert partial.system_prompt.startswith(start.system_prompt)
+    assert "answered in Chinese" in partial.system_prompt
 
     second = source.speak(HELP, confidence=0.9, start=5.0, end=6.0)
     assert profile.ladder_step is LadderStep.IMMERSION_HINT

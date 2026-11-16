@@ -13,20 +13,23 @@ and only ``constraint_cards`` / ``voice_config`` decide the level layer. Ticket
 ladder, reusing :meth:`ChildEnglishProfile.reprompt`. Ticket 10 adds the
 session lifecycle: a proactive opening greeting, a thinking-pause scaffold, and
 a long-silence re-prompt followed by a gentle goodbye, all through the optional
-``TurnInstruction`` returned by ``on_silence``.
+``TurnInstruction`` returned by ``on_silence``. Observed gaps arrive through
+``observe_silence`` and never trigger proactive speech.
+
+Reporting, snapshot serialization and the parent decision live in
+``report.py`` / ``session_state.py``; this class only orchestrates them.
 """
 
 from __future__ import annotations
 
 import logging
-import os
-import re
 import time
 import uuid
 from collections.abc import Callable, Mapping
 from dataclasses import replace
 from typing import Any
 
+from ..._util import WORD_RE, env_int
 from ..base import (
     MAX_LEVEL,
     MIN_LEVEL,
@@ -38,12 +41,23 @@ from ..base import (
     validate_level,
 )
 from .constraint_cards import ConstraintBook, load_constraint_book
-from .report import ReportConfig, build_parent_report
+from .report import (
+    ReportConfig,
+    ReportInput,
+    ReportTurn,
+    build_parent_report,
+)
 from .scaffolding import (
     Intervention,
     LadderStep,
     NO_INTERVENTION,
     ScaffoldingLadder,
+)
+from .session_state import (
+    ParentDecision,
+    dump_snapshot,
+    load_snapshot,
+    mode_or_fallback,
 )
 from .signal_classifier import (
     LevelChangeEvent,
@@ -54,7 +68,7 @@ from .signal_classifier import (
     TurnSignal,
 )
 from .topic_engine import ActivityPool, TopicEngine
-from .voice_config import DEFAULT_VOICE_CONFIG, VoiceConfig
+from .voice_config import VoiceConfig
 
 logger = logging.getLogger(__name__)
 
@@ -62,9 +76,6 @@ DEFAULT_AGE = 5
 DEFAULT_CHILD_ID = "default-child"
 AGE_ENV = "CC_CHILD_AGE"
 LEVEL_OVERRIDE_ENV = "CC_INITIAL_LEVEL_OVERRIDE"
-STATE_VERSION = 1
-
-_WORD_RE = re.compile(r"[A-Za-z]+")
 
 # Fixed, deterministic texts. Every line stays inside the level's
 # ``max_sentence_length`` (including the topic words) so proactive speech obeys
@@ -99,30 +110,42 @@ _GOODBYE_TEXTS: dict[int, str] = {
     5: "Goodbye! You did a great job today. See you soon.",
 }
 
-
-def _env_int(name: str) -> int | None:
-    """Read an optional integer environment variable.
-
-    Returns ``None`` when unset or empty. A non-integer value is a configuration
-    error, surfaced with the variable name rather than silently defaulted.
-    """
-    raw = os.environ.get(name, "").strip()
-    if not raw:
-        return None
-    try:
-        return int(raw)
-    except ValueError:
-        raise ValueError(f"{name} must be an integer, got {raw!r}") from None
+#: One-shot guidance appended to the instruction *after* a partial success.
+#: The child showed understanding in Chinese; the reply should acknowledge it
+#: and gently invite the same thing in English at the current level. It is not
+#: a scaffolding intervention and never changes level or stuck count.
+_PARTIAL_SUCCESS_HINTS: dict[int, str] = {
+    1: (
+        "The child understood but answered in Chinese. Acknowledge it warmly, "
+        "then gently invite one English word."
+    ),
+    2: (
+        "The child understood but answered in Chinese. Acknowledge it warmly, "
+        "then gently invite a short English phrase."
+    ),
+    3: (
+        "The child understood but answered in Chinese. Acknowledge it warmly, "
+        "then gently invite a short English sentence."
+    ),
+    4: (
+        "The child understood but answered in Chinese. Acknowledge it warmly, "
+        "then gently invite a complete English sentence with one detail."
+    ),
+    5: (
+        "The child understood but answered in Chinese. Acknowledge it warmly, "
+        "then gently invite two or three English sentences."
+    ),
+}
 
 
 def _resolve_age(age: int | None) -> int:
-    value = _env_int(AGE_ENV) if age is None else age
+    value = env_int(AGE_ENV) if age is None else age
     return DEFAULT_AGE if value is None else value
 
 
 def _resolve_override(initial_level_override: int | None) -> int | None:
     value = (
-        _env_int(LEVEL_OVERRIDE_ENV)
+        env_int(LEVEL_OVERRIDE_ENV)
         if initial_level_override is None
         else initial_level_override
     )
@@ -141,7 +164,7 @@ class ChildEnglishProfile:
         initial_level_override: int | None = None,
         constraint_book: ConstraintBook | None = None,
         activity_pool: ActivityPool | None = None,
-        voice_config: VoiceConfig = DEFAULT_VOICE_CONFIG,
+        voice_config: VoiceConfig | None = None,
         signal_config: SignalConfig | None = None,
         lifecycle_config: SessionLifecycleConfig | None = None,
         clock: Callable[[], float] | None = None,
@@ -163,13 +186,18 @@ class ChildEnglishProfile:
         self._signals = SignalClassifier(
             config=signal_config, initial_level=initial_level
         )
-        self._voice_config = voice_config
+        # ``VoiceConfig()`` reads ``TTS_VOICE`` at construction time; an
+        # injected config still wins.
+        self._voice_config = voice_config or VoiceConfig()
         self._lifecycle = lifecycle_config or SessionLifecycleConfig.from_env()
         self._clock = clock or time.time
         self._mode = mode
         self._topics = TopicEngine(pool=activity_pool, initial_topic=topic_hint)
         self._ladder = ScaffoldingLadder()
         self._pending: Intervention = NO_INTERVENTION
+        # Set while a partial-success turn awaits its next instruction; the
+        # hint is included exactly once and then cleared.
+        self._partial_success_pending = False
         self._session_started_at: float | None = None
         self._session_ended_at: float | None = None
         self._session_ended = False
@@ -181,15 +209,20 @@ class ChildEnglishProfile:
         # the gateway from its existing TTFT collector.
         self._assistant_texts: list[str] = []
         self._ai_text_by_seq: dict[int, str] = {}
+        # Non-None only between on_turn_end and the first assistant reply; this
+        # is what makes the pairing "first reply after the turn" rather than
+        # "every assistant message since the turn".
+        self._awaiting_ai_text_for_seq: int | None = None
         self._turn_meta: dict[int, dict[str, object]] = {}
         self._latency_samples: list[float] = []
-        self._parent_decision: str | None = None
-        self._parent_applied_at: float | None = None
+        self._parent = ParentDecision()
         # Set after the first away-threshold silence has re-prompted the child.
         # Any finalized child utterance clears it, so a re-engaged child can
         # never be sent the goodbye that follows an unanswered re-prompt.
         self._away_reprompted = False
 
+    # The following 1:1 forwarding properties are the documented state API the
+    # report and tests read; they are intentionally not wrapped in newtypes.
     @property
     def age(self) -> int:
         """The configured child age (used to derive the starting level)."""
@@ -270,6 +303,11 @@ class ChildEnglishProfile:
         """Reported first-response latencies in milliseconds."""
         return tuple(self._latency_samples)
 
+    @property
+    def assistant_texts(self) -> tuple[str, ...]:
+        """Every finalized assistant message, for debugging and tests."""
+        return tuple(self._assistant_texts)
+
     def on_session_start(self) -> TurnInstruction:
         """Start the session with a proactive greeting that seeds an activity."""
         if self._session_started_at is None:
@@ -292,6 +330,9 @@ class ChildEnglishProfile:
         # The child is back: an unanswered re-prompt is no longer "unanswered",
         # so the next away silence starts the re-prompt cycle from the top.
         self._away_reprompted = False
+        # A new child turn closes the previous reply window: a late proactive
+        # message must not be paired with the turn that just started.
+        self._awaiting_ai_text_for_seq = None
         previous_topic = self._topics.topic
         self._topics.on_utterance(utterance.transcript)
         if self._topics.topic != previous_topic:
@@ -307,6 +348,9 @@ class ChildEnglishProfile:
                 self.level,
                 self._signals.turns[-1].seq,
             )
+        # A Chinese answer that shows understanding earns one-shot English
+        # elicitation on the next instruction, not a ladder escalation.
+        self._partial_success_pending = signal is TurnSignal.PARTIAL_SUCCESS
         # The reply's mode/level are refined by ``on_turn_end`` once the
         # pending ladder intervention is known; this is a safe fallback for a
         # turn that never receives one.
@@ -316,17 +360,30 @@ class ChildEnglishProfile:
         }
         self._record_signal(signal)
 
-    def on_silence(self, duration: float) -> TurnInstruction | None:
-        """Classify silence and return proactive speech when it calls for it.
+    def observe_silence(self, duration: float) -> None:
+        """Classify an observed gap without touching proactive lifecycle state.
 
-        Below the scaffold threshold the silence is only observed. A thinking
-        pause returns a gentle scaffold prompt without touching the level. An
-        away-threshold silence returns one re-prompt; a second unanswered away
-        silence returns a goodbye with ``end_session=True``. Any finalized
-        child utterance resets the away/re-prompt state in ``on_utterance``.
+        This is the speech-onset / framework-away path. It records the actual
+        silence total and feeds the stuck/ladder signals, but it never
+        re-prompts, rotates the topic or ends the session.
         """
-        signal = self._signals.on_silence(duration)
-        self._record_signal(signal)
+        signal = self._signals.observe_silence(duration)
+        logger.debug("observed silence %.1fs -> %s", duration, signal)
+        # Record the intended ladder signal but never rotate the topic here:
+        # observation is classification-only. The reset is applied when the
+        # next turn instruction is actually produced.
+        self._record_signal(signal, apply_topic_reset=False)
+
+    def on_silence(self, duration: float) -> TurnInstruction | None:
+        """Return proactive speech for a gateway timer checkpoint.
+
+        This is only called by the gateway's 2.5s/30s timers. A thinking pause
+        returns a gentle scaffold prompt without touching the level. An
+        away-threshold silence returns one re-prompt; a second unanswered away
+        silence returns a goodbye with ``end_session=True``. Actual silence
+        totals are recorded by :meth:`observe_silence`, never here. Any
+        finalized child utterance resets the away/re-prompt state.
+        """
         if self._session_ended:
             return None
 
@@ -360,34 +417,54 @@ class ChildEnglishProfile:
         return instruction
 
     def on_barge_in(self) -> None:
-        """Barge-in policy lands with the scaffolding ladder (ticket 09)."""
+        """Observe a barge-in that the gateway confirmed with a committed turn.
+
+        This is informational for the demo log (a VAD onset or a resumed false
+        interruption never reaches the profile). It never changes the level or
+        the scaffolding ladder.
+        """
         logger.info("barge-in observed")
 
     def on_turn_end(self) -> TurnInstruction:
-        instruction = self._instruction(self._pending)
+        # An observed-silence ladder reset is deferred until the next real
+        # instruction, so observation itself never rotates the topic.
+        if self._pending.reset_topic:
+            self._topics.reprompt()
+        instruction = self._instruction(
+            self._pending,
+            include_partial_success_hint=self._partial_success_pending,
+        )
+        self._partial_success_pending = False
         if self._signals.turns:
             # Record the reply's actual mode and level: the ladder intervention
             # decides the former and an auto-upgrade may just have changed the
             # latter.
-            self._turn_meta[self._signals.turns[-1].seq] = {
+            seq = self._signals.turns[-1].seq
+            self._turn_meta[seq] = {
                 "ai_mode": instruction.mode,
                 "ai_level": instruction.level,
             }
+            # Only the first assistant reply after this turn is paired.
+            self._awaiting_ai_text_for_seq = seq
         self._pending = NO_INTERVENTION
         return instruction
 
     def on_assistant_utterance(self, text: str) -> None:
-        """Pair one finalized assistant reply with the preceding child turn."""
+        """Pair the first assistant reply after ``on_turn_end`` with that turn.
+
+        Proactive assistant messages (greeting/scaffold/re-prompt/goodbye) and
+        any extra assistant messages are never appended to a child turn.
+        """
         cleaned = text.strip()
         if not cleaned:
             return
         self._assistant_texts.append(cleaned)
-        if self._signals.turns:
-            seq = self._signals.turns[-1].seq
-            existing = self._ai_text_by_seq.get(seq)
-            self._ai_text_by_seq[seq] = (
-                f"{existing} {cleaned}" if existing else cleaned
-            )
+        seq = self._awaiting_ai_text_for_seq
+        if seq is None:
+            return
+        self._awaiting_ai_text_for_seq = None
+        if seq not in self._ai_text_by_seq:
+            self._ai_text_by_seq[seq] = cleaned
 
     def record_response_latency(self, latency_ms: float) -> None:
         """Record one measured first-response latency sample, in milliseconds."""
@@ -398,21 +475,11 @@ class ChildEnglishProfile:
         self._latency_samples.append(float(latency_ms))
 
     def apply_parent_decision(self, decision: str, *, at: float | None = None) -> None:
-        """Record the parent's keep/downgrade decision for this session.
-
-        ``downgrade`` lowers the level one rung (floor L1) and records a
-        ``parent_downgrade`` event. Repeating the same decision is a no-op, so
-        a double-submitted request can never double-downgrade.
-        """
-        if decision not in ("keep", "downgrade"):
-            raise ValueError(
-                f"decision must be 'keep' or 'downgrade', got {decision!r}"
-            )
+        """Record the parent's keep/downgrade decision for this session."""
         applied_at = self._clock() if at is None else float(at)
-        if decision == "downgrade" and self._parent_decision != "downgrade":
-            self._signals.record_parent_downgrade(applied_at)
-        self._parent_decision = decision
-        self._parent_applied_at = applied_at
+        self._parent.apply(
+            decision, at=applied_at, signals=self._signals
+        )
 
     def build_parent_report(self) -> dict[str, object]:
         """Build the single JSON parent-report snapshot for this session.
@@ -422,90 +489,64 @@ class ChildEnglishProfile:
         only; no audio is ever collected.
         """
         self.on_session_end()
-        turns = self._signals.turns
-        ai_texts: list[str] = []
-        ai_modes: list[Mode] = []
-        ai_levels: list[int] = []
-        for turn in turns:
+        report_turns = []
+        for turn in self._signals.turns:
             meta = self._turn_meta.get(turn.seq, {})
-            ai_texts.append(self._ai_text_by_seq.get(turn.seq, ""))
-            ai_modes.append(_mode(meta.get("ai_mode"), self._mode))
-            ai_levels.append(_level(meta.get("ai_level"), self.level))
+            report_turns.append(
+                ReportTurn(
+                    turn=turn,
+                    ai_text=self._ai_text_by_seq.get(turn.seq, ""),
+                    ai_mode=mode_or_fallback(meta.get("ai_mode"), self._mode),
+                    ai_level=_level(meta.get("ai_level"), self.level),
+                )
+            )
 
         return build_parent_report(
-            session_id=self._session_id,
-            child_id=self._child_id,
-            started_at=self._session_started_at,
-            ended_at=self._session_ended_at,
-            initial_level=self._initial_level,
-            final_level=self.level,
-            turns=turns,
-            silences=self._signals.silences,
-            level_changes=self._signals.level_changes,
-            stuck_count=self._signals.stuck_count,
-            scaffold_count=self._ladder.scaffold_count,
-            latency_samples=self._latency_samples,
-            ai_texts=ai_texts,
-            ai_modes=ai_modes,
-            ai_levels=ai_levels,
-            vocab_pool=self._book.card(self.level).vocabulary,
-            parent_decision=self._parent_decision,
-            parent_applied_at=self._parent_applied_at,
-            config=self._report_config,
+            ReportInput(
+                session_id=self._session_id,
+                child_id=self._child_id,
+                started_at=self._session_started_at,
+                ended_at=self._session_ended_at,
+                initial_level=self._initial_level,
+                final_level=self.level,
+                turns=report_turns,
+                silences=self._signals.silences,
+                level_changes=self._signals.level_changes,
+                stuck_count=self._signals.stuck_count,
+                scaffold_count=self._ladder.scaffold_count,
+                latency_samples=self._latency_samples,
+                vocab_pool=self._book.card(self.level).vocabulary,
+                parent_decision=self._parent.decision,
+                parent_applied_at=self._parent.applied_at,
+                config=self._report_config,
+            )
         )
 
     def dump_state(self) -> dict[str, object]:
         """Serialize the whole session into a JSON-serializable snapshot."""
-        return {
-            "version": STATE_VERSION,
-            "session_id": self._session_id,
-            "child_id": self._child_id,
-            "age": self._age,
-            "initial_level": self._initial_level,
-            "mode": self._mode,
-            "voice": {
-                "voice_id": self._voice_config.voice_id,
-                "pitch": self._voice_config.pitch,
-                "speed_by_level": {
-                    str(level): speed
-                    for level, speed in self._voice_config.speed_by_level.items()
-                },
-            },
-            "lifecycle": {
-                "scaffold_silence_seconds": (
-                    self._lifecycle.scaffold_silence_seconds
-                ),
-                "away_silence_seconds": self._lifecycle.away_silence_seconds,
-            },
-            "report_config": self._report_config.to_dict(),
-            "signals": self._signals.dump_state(),
-            "ladder": self._ladder.dump_state(),
-            "topics": self._topics.dump_state(),
-            "pending": {
-                "step": int(self._pending.step),
-                "mode": self._pending.mode,
-                "prompt_hint": self._pending.prompt_hint,
-                "reset_topic": self._pending.reset_topic,
-            },
-            "away_reprompted": self._away_reprompted,
-            "session": {
-                "started_at": self._session_started_at,
-                "ended_at": self._session_ended_at,
-                "ended": self._session_ended,
-            },
-            "assistant_texts": list(self._assistant_texts),
-            "ai_text_by_seq": {
-                str(seq): text for seq, text in self._ai_text_by_seq.items()
-            },
-            "turn_meta": {
-                str(seq): dict(meta) for seq, meta in self._turn_meta.items()
-            },
-            "latency_samples": list(self._latency_samples),
-            "parent": {
-                "decision": self._parent_decision,
-                "applied_at": self._parent_applied_at,
-            },
-        }
+        return dump_snapshot(
+            session_id=self._session_id,
+            child_id=self._child_id,
+            age=self._age,
+            initial_level=self._initial_level,
+            mode=self._mode,
+            voice=self._voice_config,
+            lifecycle=self._lifecycle,
+            report_config=self._report_config,
+            signals=self._signals.dump_state(),
+            ladder=self._ladder.dump_state(),
+            topics=self._topics.dump_state(),
+            pending=self._pending,
+            away_reprompted=self._away_reprompted,
+            started_at=self._session_started_at,
+            ended_at=self._session_ended_at,
+            ended=self._session_ended,
+            assistant_texts=self._assistant_texts,
+            ai_text_by_seq=self._ai_text_by_seq,
+            turn_meta=self._turn_meta,
+            latency_samples=self._latency_samples,
+            parent=self._parent,
+        )
 
     @classmethod
     def load_state(
@@ -520,139 +561,38 @@ class ChildEnglishProfile:
         cursor, topic, pending intervention, reply pairing, latency samples and
         the parent decision all survive the JSON round-trip.
         """
-        if not isinstance(data, Mapping):
-            raise TypeError("state must be a mapping")
-        if int(data.get("version", 0)) != STATE_VERSION:
-            raise ValueError(
-                f"unsupported state version: {data.get('version')!r}"
-            )
-
-        voice = data.get("voice", {})
-        lifecycle = data.get("lifecycle", {})
-        if not isinstance(voice, Mapping) or not isinstance(lifecycle, Mapping):
-            raise ValueError("state voice/lifecycle entries must be objects")
-        speeds = voice.get("speed_by_level", {})
-        if not isinstance(speeds, Mapping):
-            raise ValueError("state voice.speed_by_level must be an object")
-
-        report_config = data.get("report_config")
-        signals_state = data.get("signals")
-        raw_signal_config = (
-            signals_state.get("config")
-            if isinstance(signals_state, Mapping)
-            else None
-        )
-        # Restore the classifier config from the snapshot instead of reading
-        # the environment, so a load is independent of the caller's CC_* vars.
-        signal_config = (
-            SignalConfig(
-                consecutive_fluent_for_upgrade=int(
-                    raw_signal_config["consecutive_fluent_for_upgrade"]
-                ),
-                consecutive_silences_for_stuck=int(
-                    raw_signal_config["consecutive_silences_for_stuck"]
-                ),
-                long_silence_seconds=float(
-                    raw_signal_config["long_silence_seconds"]
-                ),
-                low_confidence_threshold=float(
-                    raw_signal_config["low_confidence_threshold"]
-                ),
-                help_phrases=tuple(
-                    str(phrase) for phrase in raw_signal_config["help_phrases"]
-                ),
-            )
-            if isinstance(raw_signal_config, Mapping)
-            else None
-        )
+        snapshot = load_snapshot(data)
         profile = cls(
-            age=int(data["age"]),
-            initial_level_override=int(data["initial_level"]),
-            signal_config=signal_config,
-            voice_config=VoiceConfig(
-                voice_id=str(voice["voice_id"]),
-                pitch=float(voice["pitch"]),
-                speed_by_level={
-                    int(level): float(speed)
-                    for level, speed in speeds.items()
-                },
-            ),
-            lifecycle_config=SessionLifecycleConfig(
-                scaffold_silence_seconds=float(
-                    lifecycle["scaffold_silence_seconds"]
-                ),
-                away_silence_seconds=float(lifecycle["away_silence_seconds"]),
-            ),
+            age=snapshot.age,
+            initial_level_override=snapshot.initial_level,
+            # The snapshot restores its own config below; passing a default
+            # avoids reading the caller's ``CC_*`` environment.
+            signal_config=SignalConfig(),
+            voice_config=snapshot.voice,
+            lifecycle_config=snapshot.lifecycle,
             clock=clock,
-            mode=_cast_mode(data["mode"]),
-            session_id=str(data["session_id"]),
-            child_id=str(data["child_id"]),
-            report_config=(
-                ReportConfig.from_dict(report_config)
-                if isinstance(report_config, Mapping)
-                else ReportConfig()
-            ),
+            mode=snapshot.mode,
+            session_id=snapshot.session_id,
+            child_id=snapshot.child_id,
+            report_config=snapshot.report_config,
         )
 
-        signals = data["signals"]
-        ladder = data["ladder"]
-        topics = data["topics"]
-        pending = data.get("pending", {})
-        if not all(
-            isinstance(item, Mapping)
-            for item in (signals, ladder, topics, pending)
-        ):
-            raise ValueError("state signal/ladder/topic entries must be objects")
-
-        profile._initial_level = int(data["initial_level"])
-        profile._signals.load_state(signals)
-        profile._ladder.load_state(ladder)
-        profile._topics.load_state(topics)
-        profile._pending = Intervention(
-            step=LadderStep(int(pending.get("step", 0))),
-            mode=_cast_mode(pending.get("mode", "immersion")),
-            prompt_hint=str(pending.get("prompt_hint", "")),
-            reset_topic=bool(pending.get("reset_topic", False)),
-        )
-        profile._away_reprompted = bool(data.get("away_reprompted", False))
-
-        session = data.get("session", {})
-        if isinstance(session, Mapping):
-            profile._session_started_at = _optional_float(
-                session.get("started_at")
-            )
-            profile._session_ended_at = _optional_float(
-                session.get("ended_at")
-            )
-            profile._session_ended = bool(session.get("ended", False))
-
-        profile._assistant_texts = [
-            str(text) for text in data.get("assistant_texts", [])
-        ]
-        ai_texts = data.get("ai_text_by_seq", {})
-        if isinstance(ai_texts, Mapping):
-            profile._ai_text_by_seq = {
-                int(seq): str(text) for seq, text in ai_texts.items()
-            }
-        turn_meta = data.get("turn_meta", {})
-        if isinstance(turn_meta, Mapping):
-            profile._turn_meta = {
-                int(seq): dict(meta)
-                for seq, meta in turn_meta.items()
-                if isinstance(meta, Mapping)
-            }
-        profile._latency_samples = [
-            float(value) for value in data.get("latency_samples", [])
-        ]
-        parent = data.get("parent", {})
-        if isinstance(parent, Mapping):
-            decision = parent.get("decision")
-            profile._parent_decision = (
-                None if decision is None else str(decision)
-            )
-            profile._parent_applied_at = _optional_float(
-                parent.get("applied_at")
-            )
+        profile._initial_level = snapshot.initial_level
+        profile._signals.load_state(snapshot.signals)
+        profile._ladder.load_state(snapshot.ladder)
+        profile._topics.load_state(snapshot.topics)
+        profile._pending = snapshot.pending
+        profile._away_reprompted = snapshot.away_reprompted
+        profile._session_started_at = snapshot.started_at
+        profile._session_ended_at = snapshot.ended_at
+        profile._session_ended = snapshot.ended
+        profile._assistant_texts = list(snapshot.assistant_texts)
+        profile._ai_text_by_seq = dict(snapshot.ai_text_by_seq)
+        profile._turn_meta = {
+            seq: dict(meta) for seq, meta in snapshot.turn_meta.items()
+        }
+        profile._latency_samples = list(snapshot.latency_samples)
+        profile._parent = snapshot.parent
         return profile
 
     def reprompt(self) -> TurnInstruction:
@@ -699,19 +639,25 @@ class ChildEnglishProfile:
     def _goodbye_text(self) -> str:
         return _GOODBYE_TEXTS[self.level]
 
-    def _record_signal(self, signal: TurnSignal) -> None:
+    def _record_signal(
+        self, signal: TurnSignal, *, apply_topic_reset: bool = True
+    ) -> None:
         """Feed one classified signal to the ladder for the next instruction.
 
         A PENDING signal is transparent: it neither advances the ladder nor
-        replaces an already-pending intervention. A level-3 intervention also
-        rotates the topic through ``TopicEngine.reprompt``; the level layer is
+        replaces an already-pending intervention. A level-3 intervention can
+        rotate the topic through ``TopicEngine.reprompt``; ``observe_silence``
+        defers that rotation to the next real instruction. The level layer is
         never touched.
         """
         if signal is TurnSignal.PENDING:
             return
         intervention = self._ladder.on_signal(signal)
         if intervention.reset_topic:
-            self._topics.reprompt()
+            if apply_topic_reset:
+                self._topics.reprompt()
+                # Mark it applied so ``on_turn_end`` does not rotate twice.
+                intervention = replace(intervention, reset_topic=False)
         if intervention.step is not LadderStep.NONE:
             logger.info(
                 "scaffold step %d: signal=%s mode=%s topic=%r",
@@ -723,13 +669,18 @@ class ChildEnglishProfile:
         self._pending = intervention
 
     def _instruction(
-        self, intervention: Intervention = NO_INTERVENTION
+        self,
+        intervention: Intervention = NO_INTERVENTION,
+        *,
+        include_partial_success_hint: bool = False,
     ) -> TurnInstruction:
         level = self.level
         card = self._book.card(level)
         prompt = self._book.render_prompt(level)
         if intervention.prompt_hint:
             prompt = f"{prompt}\n{intervention.prompt_hint}"
+        if include_partial_success_hint:
+            prompt = f"{prompt}\n{_PARTIAL_SUCCESS_HINTS[level]}"
         mode = self._mode
         if intervention.step is not LadderStep.NONE:
             mode = intervention.mode
@@ -744,18 +695,8 @@ class ChildEnglishProfile:
 
 def _topic_key(topic: str) -> str:
     """Return one short activity word for tight sentence budgets."""
-    match = _WORD_RE.search(topic)
+    match = WORD_RE.search(topic)
     return match.group(0).casefold() if match else topic.strip()
-
-
-def _cast_mode(value: object) -> Mode:
-    if value not in ("immersion", "scaffolding"):
-        raise ValueError(f"mode must be 'immersion' or 'scaffolding', got {value!r}")
-    return value
-
-
-def _mode(value: object, fallback: Mode) -> Mode:
-    return value if value in ("immersion", "scaffolding") else fallback
 
 
 def _level(value: object, fallback: int) -> int:
@@ -766,14 +707,6 @@ def _level(value: object, fallback: int) -> int:
     ):
         return value
     return fallback
-
-
-def _optional_float(value: object) -> float | None:
-    if value is None:
-        return None
-    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
-        raise TypeError("state timestamp must be a number")
-    return float(value)
 
 
 def _render(template: str, topic: str) -> str:

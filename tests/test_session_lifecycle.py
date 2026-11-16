@@ -18,6 +18,7 @@ from ccmamaenglish.profiles.base import (
     Voice,
 )
 from ccmamaenglish.profiles.child_english import ChildEnglishProfile
+from ccmamaenglish.profiles.child_english.scaffolding import LadderStep
 from ccmamaenglish.profiles.stub import StubProfile
 
 _ENV_VARS = (
@@ -279,3 +280,123 @@ def test_stub_profile_still_satisfies_the_seam_and_returns_none_for_silence() ->
 
     assert isinstance(profile, AgentProfile)
     assert profile.on_silence(30.0) is None
+    assert profile.observe_silence(30.0) is None
+
+
+def test_observe_silence_records_the_actual_gap_without_proactive_state() -> None:
+    profile = ChildEnglishProfile(initial_level_override=2)
+    start = profile.on_session_start()
+
+    profile.observe_silence(60.0)
+
+    # Classification only: the actual gap is recorded, but no re-prompt,
+    # goodbye or topic rotation is armed.
+    assert profile.silences[-1].duration == 60.0
+    assert profile.session_ended is False
+    assert profile.on_turn_end().topic_hint == start.topic_hint
+
+
+def test_timer_on_silence_checkpoints_are_not_recorded_as_silence() -> None:
+    profile = ChildEnglishProfile(initial_level_override=2)
+    profile.on_session_start()
+
+    assert profile.on_silence(2.5) is not None
+    assert profile.on_silence(30.0) is not None
+
+    # Timer checkpoints are lifecycle decisions, not observed gaps.
+    assert profile.silences == ()
+    assert profile.build_parent_report()["metrics"]["silence_total_ms"] == 0
+
+
+def test_a_sixty_second_absence_reports_sixty_seconds_not_timer_checkpoints() -> None:
+    profile = ChildEnglishProfile(initial_level_override=2)
+    profile.on_session_start()
+
+    # The gateway's 2.5s/30s checkpoints are proactive-only.
+    profile.on_silence(2.5)
+    profile.on_silence(30.0)
+    # The actual gap is observed once, when the child re-engages.
+    profile.observe_silence(60.0)
+
+    metrics = profile.build_parent_report()["metrics"]
+    assert metrics["silence_total_ms"] == 60000
+
+
+def test_observed_silence_defers_a_ladder_topic_reset_to_the_next_turn() -> None:
+    profile = ChildEnglishProfile(initial_level_override=2)
+    start = profile.on_session_start()
+
+    # Four long observations reach the ladder's reset rung, but observation
+    # itself must never rotate the topic.
+    for _ in range(4):
+        profile.observe_silence(3.0)
+    assert profile.dump_state()["topics"]["topic"] == start.topic_hint
+
+    turn = profile.on_turn_end()
+    assert turn.topic_hint != start.topic_hint
+    assert turn.level == start.level
+    assert turn.voice == start.voice
+
+
+def test_a_long_gap_followed_by_speech_never_rotates_the_topic_or_arms_goodbye() -> None:
+    profile = ChildEnglishProfile(initial_level_override=2)
+    start = profile.on_session_start()
+
+    profile.observe_silence(45.0)
+    profile.on_utterance(
+        Utterance("这是苹果。", confidence=0.9, start=50.0, end=51.0)
+    )
+    turn = profile.on_turn_end()
+
+    assert profile.session_ended is False
+    assert turn.topic_hint == start.topic_hint
+    # The away cycle still starts from the top: re-prompt, not goodbye.
+    away = profile.on_silence(30.0)
+    assert away is not None and away.end_session is False
+
+
+@pytest.mark.parametrize(
+    ("level", "expected"),
+    [
+        (1, "one English word"),
+        (2, "a short English phrase"),
+        (3, "a short English sentence"),
+        (4, "a complete English sentence"),
+        (5, "two or three English sentences"),
+    ],
+)
+def test_partial_success_elicits_english_on_the_next_instruction(
+    level: int, expected: str
+) -> None:
+    profile = ChildEnglishProfile(initial_level_override=level)
+    start = profile.on_session_start()
+
+    profile.on_utterance(
+        Utterance("这是苹果。", confidence=0.9, start=1.0, end=2.0)
+    )
+    turn = profile.on_turn_end()
+
+    # Acknowledge the understanding, then gently invite English at this level.
+    assert "answered in Chinese" in turn.system_prompt
+    assert expected in turn.system_prompt
+    assert turn.system_prompt.startswith(start.system_prompt)
+    # It is a positive signal: no ladder, no stuck count, no level change.
+    assert profile.ladder_step is LadderStep.NONE
+    assert profile.stuck_count == 0
+    assert turn.level == start.level
+
+
+def test_partial_success_guidance_disappears_after_the_next_turn() -> None:
+    profile = ChildEnglishProfile(initial_level_override=2)
+    start = profile.on_session_start()
+    profile.on_utterance(
+        Utterance("这是苹果。", confidence=0.9, start=1.0, end=2.0)
+    )
+    assert "answered in Chinese" in profile.on_turn_end().system_prompt
+
+    profile.on_utterance(
+        Utterance("I see a cat.", confidence=0.9, start=3.0, end=4.0)
+    )
+    following = profile.on_turn_end()
+
+    assert following.system_prompt == start.system_prompt

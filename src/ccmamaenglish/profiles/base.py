@@ -5,19 +5,28 @@ and all I/O; profiles only consume events and return data. That keeps the seam
 deterministic and lets the fake event source test harness run without audio or
 network access.
 
+Silence reaches the profile through two deliberately separate events:
+
+* ``observe_silence`` is classification-only. The gateway feeds it the gaps it
+  observes (speech-onset gaps and framework away transitions); the profile
+  updates its signals and totals but must never speak, re-prompt, rotate the
+  topic or end the session.
+* ``on_silence`` is the timer-driven proactive event. The gateway always acts
+  on its return: a returned instruction means proactive speech without waiting
+  for a child turn (a scaffold prompt, a re-prompt, or a goodbye).
+
 Lifecycle events that produce a new instruction (``on_session_start`` and
-``on_turn_end``) return a :class:`TurnInstruction`. ``on_silence`` may also
-return one: a returned instruction means proactive speech the gateway should
-say without waiting for a child turn (a scaffold prompt, a re-prompt, or a
-goodbye). The remaining events are notifications and return ``None``.
+``on_turn_end``) also return a :class:`TurnInstruction`. The remaining events
+are notifications and return ``None``.
 """
 
 from __future__ import annotations
 
-import os
 from dataclasses import dataclass
 from enum import Enum
 from typing import Literal, Protocol, runtime_checkable
+
+from .._util import env_positive_float, require_positive_number
 
 Mode = Literal["immersion", "scaffolding"]
 
@@ -131,10 +140,10 @@ class SessionLifecycleConfig:
     away_silence_seconds: float = DEFAULT_AWAY_SILENCE_SECONDS
 
     def __post_init__(self) -> None:
-        _require_positive_number(
+        require_positive_number(
             self.scaffold_silence_seconds, "scaffold_silence_seconds"
         )
-        _require_positive_number(
+        require_positive_number(
             self.away_silence_seconds, "away_silence_seconds"
         )
         # A thinking pause can never be classified as "away"; keeping the
@@ -149,33 +158,13 @@ class SessionLifecycleConfig:
     def from_env(cls) -> SessionLifecycleConfig:
         """Build a config from defaults plus the ``CC_*`` environment overrides."""
         return cls(
-            scaffold_silence_seconds=_env_positive_float(
+            scaffold_silence_seconds=env_positive_float(
                 SCAFFOLD_SILENCE_SECONDS_ENV, DEFAULT_SCAFFOLD_SILENCE_SECONDS
             ),
-            away_silence_seconds=_env_positive_float(
+            away_silence_seconds=env_positive_float(
                 AWAY_SILENCE_SECONDS_ENV, DEFAULT_AWAY_SILENCE_SECONDS
             ),
         )
-
-
-def _require_positive_number(value: object, field: str) -> None:
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        raise TypeError(f"{field} must be a number")
-    if value <= 0:
-        raise ValueError(f"{field} must be a positive number")
-
-
-def _env_positive_float(name: str, default: float) -> float:
-    raw = os.environ.get(name, "").strip()
-    if not raw:
-        return default
-    try:
-        value = float(raw)
-    except ValueError:
-        raise ValueError(f"{name} must be a number, got {raw!r}") from None
-    if value <= 0:
-        raise ValueError(f"{name} must be a positive number, got {raw!r}") from None
-    return value
 
 
 @dataclass(frozen=True)
@@ -204,18 +193,32 @@ class AgentProfile(Protocol):
         """A child utterance was finalized."""
         ...
 
+    def observe_silence(self, duration: float) -> None:
+        """Observe one silence gap; classification only, never proactive.
+
+        The gateway calls this for speech-onset gaps and framework ``away``
+        transitions. Implementations update their signal classifier, observed
+        silence totals and pending stuck/ladder signals, but MUST NOT speak,
+        re-prompt, rotate the topic or end the session.
+        """
+        ...
+
     def on_silence(self, duration: float) -> TurnInstruction | None:
-        """The child has been silent for ``duration`` seconds.
+        """The gateway's proactive timer fired at ``duration`` seconds.
 
         Return a :class:`TurnInstruction` when the profile wants the gateway to
         speak ``proactive_text`` without a child turn (a scaffold prompt, a
-        re-prompt, or a goodbye with ``end_session=True``). Return ``None`` for
-        a silence that should only be observed, not acted on.
+        re-prompt, or a goodbye with ``end_session=True``). The gateway always
+        acts on a returned instruction. Return ``None`` to do nothing.
         """
         ...
 
     def on_barge_in(self) -> None:
-        """The child interrupted the agent while it was speaking."""
+        """A real barge-in was confirmed by a committed child turn.
+
+        VAD onsets alone are not reported, and an interruption the framework
+        resumes as noise (a false interruption) never reaches the profile.
+        """
         ...
 
     def on_turn_end(self) -> TurnInstruction:

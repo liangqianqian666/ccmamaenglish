@@ -43,7 +43,8 @@ def test_echo_profile_answers_with_a_fixed_short_reply_through_the_seam() -> Non
     turn = source.speak(
         "I like dinosaurs.", confidence=0.91, start=10.0, end=11.0
     )
-    proactive = source.silence(3.0)
+    source.observe_silence(3.0)
+    proactive = source.proactive_silence(3.0)
     source.barge_in()
     profile.on_assistant_utterance(ECHO_REPLY)
     profile.record_response_latency(250.0)
@@ -64,6 +65,7 @@ def test_echo_profile_answers_with_a_fixed_short_reply_through_the_seam() -> Non
         EventName.SESSION_START,
         EventName.UTTERANCE,
         EventName.TURN_END,
+        EventName.SILENCE,
         EventName.SILENCE,
         EventName.BARGE_IN,
         EventName.SESSION_END,

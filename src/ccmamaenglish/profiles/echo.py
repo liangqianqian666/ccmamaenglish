@@ -17,9 +17,9 @@ from .base import (
     EventName,
     TurnInstruction,
     Utterance,
-    Voice,
     validate_level,
 )
+from .child_english.voice_config import DEFAULT_VOICE_CONFIG
 
 ECHO_LEVEL = 1
 ECHO_REPLY = "Echo! I heard you."
@@ -28,13 +28,15 @@ ECHO_SYSTEM_PROMPT = (
     "You are Echo, a minimal seam demo. Reply with exactly one short "
     f"English sentence: {ECHO_REPLY}"
 )
-ECHO_VOICE = Voice(voice_id="longyuan_v3", speed=0.8, pitch=1.0)
 ECHO_CARD = ConstraintCard(
     sentence_patterns=("I heard you.",),
     vocabulary=("echo", "heard", "you"),
     max_sentence_length=4,
     speed=0.8,
 )
+# Use the same neutral voice configuration as the real profile instead of a
+# hard-coded id; the seam demo then reflects the deploy-time voice.
+ECHO_VOICE = DEFAULT_VOICE_CONFIG.voice_for_level(ECHO_LEVEL, ECHO_CARD.speed)
 
 
 class EchoProfile:
@@ -69,6 +71,9 @@ class EchoProfile:
     def on_utterance(self, utterance: Utterance) -> None:
         self.events.append(EventName.UTTERANCE)
         self.heard.append(utterance)
+
+    def observe_silence(self, duration: float) -> None:
+        self.events.append(EventName.SILENCE)
 
     def on_silence(self, duration: float) -> TurnInstruction | None:
         self.events.append(EventName.SILENCE)

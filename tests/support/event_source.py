@@ -65,8 +65,17 @@ class FakeGatewayEventSource:
         self.instructions.append(instruction)
         return instruction
 
-    def silence(self, duration: float) -> TurnInstruction | None:
-        """Replay one observed silence and return any proactive instruction."""
+    def observe_silence(self, duration: float) -> None:
+        """Replay one *observed* gap (classification only, never proactive)."""
+        self.profile.observe_silence(duration)
+        self.events.append(GatewayEvent(EventName.SILENCE, duration=duration))
+
+    def proactive_silence(self, duration: float) -> TurnInstruction | None:
+        """Replay one timer-driven silence and return any proactive instruction.
+
+        The real gateway always acts on a returned instruction; the harness
+        records it so tests can assert the profile's proactive decision.
+        """
         instruction = self.profile.on_silence(duration)
         self.events.append(
             GatewayEvent(
@@ -78,6 +87,10 @@ class FakeGatewayEventSource:
         if instruction is not None:
             self.instructions.append(instruction)
         return instruction
+
+    # Older component tests called this "silence"; observation is the common
+    # case (classification without speaking), so keep the short alias.
+    silence = observe_silence
 
     def barge_in(self) -> None:
         self.profile.on_barge_in()
