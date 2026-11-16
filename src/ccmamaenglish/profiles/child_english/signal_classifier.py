@@ -28,8 +28,10 @@ explicit config.
 from __future__ import annotations
 
 import os
+from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import Enum
+from typing import Any
 
 from ..base import MAX_LEVEL, MIN_LEVEL, Utterance, validate_level
 
@@ -304,6 +306,128 @@ class SignalClassifier:
         self._fluent_streak = 0
         return signal
 
+    def record_parent_downgrade(self, at: float) -> LevelChangeEvent | None:
+        """Lower the level one rung on a parent decision, never below L1.
+
+        Returns the recorded event, or ``None`` at the floor (where a
+        downgrade would be a no-op and recording it would be misleading).
+        """
+        if self._level <= MIN_LEVEL:
+            return None
+        event = LevelChangeEvent(
+            at=at,
+            from_level=self._level,
+            to_level=self._level - 1,
+            reason="parent_downgrade",
+        )
+        self._level = event.to_level
+        self._level_changes.append(event)
+        self._fluent_streak = 0
+        return event
+
+    def dump_state(self) -> dict[str, object]:
+        """Serialize the classifier for a JSON session-state snapshot."""
+        return {
+            "config": {
+                "consecutive_fluent_for_upgrade": (
+                    self._config.consecutive_fluent_for_upgrade
+                ),
+                "consecutive_silences_for_stuck": (
+                    self._config.consecutive_silences_for_stuck
+                ),
+                "long_silence_seconds": self._config.long_silence_seconds,
+                "low_confidence_threshold": (
+                    self._config.low_confidence_threshold
+                ),
+                "help_phrases": list(self._config.help_phrases),
+            },
+            "level": self._level,
+            "turns": [
+                {
+                    "seq": turn.seq,
+                    "signal": turn.signal.value,
+                    "transcript": turn.transcript,
+                    "confidence": turn.confidence,
+                    "start": turn.start,
+                    "end": turn.end,
+                }
+                for turn in self._turns
+            ],
+            "silences": [
+                {"duration": s.duration, "signal": s.signal.value}
+                for s in self._silences
+            ],
+            "level_changes": [
+                {
+                    "at": event.at,
+                    "from": event.from_level,
+                    "to": event.to_level,
+                    "reason": event.reason,
+                }
+                for event in self._level_changes
+            ],
+            "fluent_streak": self._fluent_streak,
+            "silence_streak": self._silence_streak,
+            "last_signal": (
+                self._last_signal.value if self._last_signal is not None else None
+            ),
+        }
+
+    def load_state(self, data: Mapping[str, Any]) -> None:
+        """Restore a snapshot produced by :meth:`dump_state`."""
+        config = data.get("config")
+        if isinstance(config, Mapping):
+            self._config = SignalConfig(
+                consecutive_fluent_for_upgrade=int(
+                    config["consecutive_fluent_for_upgrade"]
+                ),
+                consecutive_silences_for_stuck=int(
+                    config["consecutive_silences_for_stuck"]
+                ),
+                long_silence_seconds=float(config["long_silence_seconds"]),
+                low_confidence_threshold=float(
+                    config["low_confidence_threshold"]
+                ),
+                help_phrases=tuple(
+                    str(phrase) for phrase in config["help_phrases"]
+                ),
+            )
+
+        level = int(data["level"])
+        validate_level(level)
+        self._level = level
+        self._turns = [
+            TurnRecord(
+                seq=int(raw["seq"]),
+                signal=TurnSignal(str(raw["signal"])),
+                transcript=str(raw["transcript"]),
+                confidence=_optional_float(raw["confidence"]),
+                start=float(raw["start"]),
+                end=float(raw["end"]),
+            )
+            for raw in _mapping_list(data["turns"])
+        ]
+        self._silences = [
+            SilenceRecord(
+                duration=float(raw["duration"]),
+                signal=TurnSignal(str(raw["signal"])),
+            )
+            for raw in _mapping_list(data["silences"])
+        ]
+        self._level_changes = [
+            LevelChangeEvent(
+                at=float(raw["at"]),
+                from_level=int(raw["from"]),
+                to_level=int(raw["to"]),
+                reason=str(raw["reason"]),
+            )
+            for raw in _mapping_list(data["level_changes"])
+        ]
+        self._fluent_streak = int(data.get("fluent_streak", 0))
+        self._silence_streak = int(data.get("silence_streak", 0))
+        last = data.get("last_signal")
+        self._last_signal = None if last is None else TurnSignal(str(last))
+
     def _track_fluent_streak(self, signal: TurnSignal, *, at: float) -> None:
         """Upgrade one level per configured run of fluent turns.
 
@@ -367,6 +491,22 @@ def _require_positive_float(value: object, field: str) -> None:
         raise TypeError(f"{field} must be a number")
     if value <= 0:
         raise ValueError(f"{field} must be a positive number")
+
+
+def _mapping_list(value: object) -> list[Mapping[str, Any]]:
+    if not isinstance(value, list):
+        raise ValueError("state field must be a list")
+    if not all(isinstance(item, Mapping) for item in value):
+        raise ValueError("state list entries must be objects")
+    return value
+
+
+def _optional_float(value: object) -> float | None:
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+        raise TypeError("state timestamp must be a number")
+    return float(value)
 
 
 def _env_int(name: str, default: int) -> int:

@@ -53,6 +53,8 @@ class ScriptedProfile:
         self.utterances: list[Utterance] = []
         self.end_count = 0
         self.barge_in_count = 0
+        self.assistant_texts: list[str] = []
+        self.response_latencies: list[float] = []
 
     def on_session_start(self) -> TurnInstruction:
         return self._start
@@ -72,6 +74,12 @@ class ScriptedProfile:
 
     def on_session_end(self) -> None:
         self.end_count += 1
+
+    def on_assistant_utterance(self, text: str) -> None:
+        self.assistant_texts.append(text)
+
+    def record_response_latency(self, latency_ms: float) -> None:
+        self.response_latencies.append(latency_ms)
 
     def get_constraint_card(self, level: int) -> ConstraintCard:
         return ConstraintCard(("I see a [n].",), ("cat",), 6, 0.8)

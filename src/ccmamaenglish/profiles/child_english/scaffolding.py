@@ -16,8 +16,10 @@ ladder instead of escalating it.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import IntEnum
+from typing import Any
 
 from ..base import Mode
 from .signal_classifier import TurnSignal
@@ -104,6 +106,22 @@ class ScaffoldingLadder:
     def scaffold_count(self) -> int:
         """How many ladder interventions have fired (ticket 11 reads this)."""
         return self._scaffold_count
+
+    def dump_state(self) -> dict[str, object]:
+        """Serialize the ladder cursor and counters for state snapshots."""
+        return {
+            "step": int(self._step),
+            "stuck_streak": self._stuck_streak,
+            "scaffold_count": self._scaffold_count,
+            "hint_cursor": self._hint_cursor,
+        }
+
+    def load_state(self, data: Mapping[str, Any]) -> None:
+        """Restore a snapshot produced by :meth:`dump_state`."""
+        self._step = LadderStep(int(data["step"]))
+        self._stuck_streak = int(data["stuck_streak"])
+        self._scaffold_count = int(data["scaffold_count"])
+        self._hint_cursor = int(data["hint_cursor"])
 
     def on_signal(self, signal: TurnSignal) -> Intervention:
         """Update the ladder for one classified signal.

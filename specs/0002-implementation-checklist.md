@@ -76,11 +76,16 @@
 
 ### A2. 执行清单
 
-- [ ] `[决策]` 定 `suggested_action` 触发规则。默认：`stuck_count / max(total_turns, 1) ≥ 0.4` 且 `total_turns ≥ 10` → 建议降 1 级（下限 L1）；否则 `keep`。（编码时校准阈值）
-- [ ] `[决策]` 定轮次明细 `turns[]` 存储策略：MVP 全量存 / 只存卡壳高亮轮 / 只存聚合。默认：**全量存**（数据量小）。
-- [ ] `[决策]` 定词汇统计口径：从孩子转写提取英文词（按空格/标点分词，过滤非字母），去重得 `vocab_unique`；与当前 Level 词汇池取交集得 `vocab_target_hit`。
-- [ ] `[实现]` 把 A1 schema 落地为可序列化 JSON（Profile 状态 + 会话快照共用）。
-- [ ] `[实现]` 会话收尾时聚合生成这份报告，作为"家长报告"的唯一数据源。
+- [x] `[决策]` 定 `suggested_action` 触发规则。默认：`stuck_count / max(total_turns, 1) ≥ 0.4` 且 `total_turns ≥ 10` → 建议降 1 级（下限 L1）；否则 `keep`。（编码时校准阈值）
+  - 结论（票 11）：维持 `0.4` / `10` 两个默认值；`stuck_count` 含求助轮、低置信度轮与连续静默判卡壳；两者由 `profiles/child_english/report.py` 的 `ReportConfig(downgrade_stuck_ratio, downgrade_min_turns)` 配置。L1 仍然可以给出 `suggest_downgrade`，但 `suggested_level` 夹在 L1。
+- [x] `[决策]` 定轮次明细 `turns[]` 存储策略：MVP 全量存 / 只存卡壳高亮轮 / 只存聚合。默认：**全量存**（数据量小）。
+  - 结论（票 11）：**MVP 全量存**，每轮保存 `seq / child_text / child_signal / ai_text / ai_mode / ai_level / is_stuck_highlight`；分类器的 `pending` 在报告中映射为 `silence`，`help`/`stuck` 轮标记 `is_stuck_highlight=true`。AI 文本由网关 `conversation_item_added` 事件经 `on_assistant_utterance` 回填并与此前孩子轮配对。
+- [x] `[决策]` 定词汇统计口径：从孩子转写提取英文词（按空格/标点分词，过滤非字母），去重得 `vocab_unique`；与当前 Level 词汇池取交集得 `vocab_target_hit`。
+  - 结论（票 11）：对孩子全部轮次转写用正则 `[A-Za-z]+` 提取、小写、集合去重得 `vocab_unique`；与**最终 Level** 的约束卡词汇池（同样小写）取交集计数得 `vocab_target_hit`。中文与标点不计入。
+- [x] `[实现]` 把 A1 schema 落地为可序列化 JSON（Profile 状态 + 会话快照共用）。
+  - 落地在 `profiles/child_english/report.py`（`build_parent_report` + `ReportConfig`）与 `ChildEnglishProfile.dump_state()` / `load_state()`；`json.dumps` 可直接序列化并往返继续会话。
+- [x] `[实现]` 会话收尾时聚合生成这份报告，作为"家长报告"的唯一数据源。
+  - `ChildEnglishProfile.build_parent_report()` 在 `on_session_end`（幂等）之后生成唯一快照；网关 `GatewayAgent.end_profile_session()` 恰好触发一次，并在配置 `CC_REPORT_PATH` / `CC_REPORT_DIR` 时落盘，默认仅日志。
 
 ---
 

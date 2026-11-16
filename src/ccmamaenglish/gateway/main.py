@@ -31,6 +31,7 @@ from livekit.agents import (
 )
 from livekit.agents import stt as agents_stt
 from livekit.agents import tts as agents_tts
+from livekit.agents.voice import ConversationItemAddedEvent
 from livekit.agents.voice.events import (
     AgentFalseInterruptionEvent,
     UserStateChangedEvent,
@@ -53,6 +54,7 @@ from ..profiles.base import (
     Voice,
 )
 from ..profiles.loader import load_profile
+from ..report_store import persist_parent_report
 from .constraints import (
     ConstraintGuard,
     LLMSentenceRewriter,
@@ -246,6 +248,7 @@ class GatewayAgent(Agent):
         request_session_end: Callable[[], Awaitable[None]] | None = None,
         session_lifecycle: SessionLifecycleConfig | None = None,
         sleep: Callable[[float], Awaitable[None]] | None = None,
+        latency_collector: TurnLatencyCollector | None = None,
     ) -> None:
         super().__init__(
             instructions=instruction.system_prompt,
@@ -279,6 +282,10 @@ class GatewayAgent(Agent):
         self._away_task: asyncio.Task[None] | None = None
         self._silence_epoch = 0
         self._turns_completed = 0
+        # Conversation items feed two report signals: the assistant reply text
+        # and the TTFT sample the latency collector already measures.
+        self._latency = latency_collector
+        self._report_persisted = False
 
     def _session_agent_is_speaking(self) -> bool:
         return self.session.agent_state == "speaking"
@@ -359,6 +366,25 @@ class GatewayAgent(Agent):
             duration = self._silence.away(event.created_at)
             if duration < self._lifecycle.away_silence_seconds:
                 self._profile.on_silence(duration)
+
+    def on_conversation_item(self, event: ConversationItemAddedEvent) -> None:
+        """Feed finalized chat items to the profile's report signals.
+
+        Assistant ``ChatMessage`` text goes to ``on_assistant_utterance``; the
+        latency collector's TTFT sample goes to ``record_response_latency``.
+        Non-chat items are ignored. The handler stays synchronous, like the
+        rest of the event bridge.
+        """
+        item = event.item
+        if isinstance(item, llm.ChatMessage) and item.role == "assistant":
+            text = (item.text_content or "").strip()
+            if text:
+                self._profile.on_assistant_utterance(text)
+
+        if self._latency is not None:
+            sample = self._latency.on_conversation_item(event)
+            if sample is not None:
+                self._profile.record_response_latency(sample.ttft_ms)
 
     def on_agent_false_interruption(
         self, event: AgentFalseInterruptionEvent
@@ -461,12 +487,35 @@ class GatewayAgent(Agent):
             self.end_profile_session()
             await self._request_session_end()
 
-    def end_profile_session(self) -> None:
-        """Notify the profile exactly once, whoever observes the session end."""
+    def end_profile_session(self) -> dict[str, object] | None:
+        """Notify the profile exactly once, then build and persist the report.
+
+        The report is an optional profile capability: a profile without
+        ``build_parent_report`` (such as the seam stub) still ends normally,
+        and no report is invented for it.
+        """
         if self._profile_ended:
-            return
+            return None
         self._profile_ended = True
         self._profile.on_session_end()
+        return self.persist_parent_report()
+
+    def persist_parent_report(self) -> dict[str, object] | None:
+        """Build and store the parent report once, if the profile supports it.
+
+        Persistence is log-only unless ``$CC_REPORT_PATH`` or
+        ``$CC_REPORT_DIR`` is configured; the gateway never writes report files
+        into the repo by default.
+        """
+        if self._report_persisted:
+            return None
+        builder = getattr(self._profile, "build_parent_report", None)
+        if builder is None:
+            return None
+        self._report_persisted = True
+        report: dict[str, object] = builder()
+        persist_parent_report(report)
+        return report
 
     async def _session_say(self, text: str) -> None:
         """Default speaker: wait for the fixed text to play out."""
@@ -578,22 +627,23 @@ async def entrypoint(ctx: JobContext) -> None:
             aec_warmup_duration=AEC_WARMUP_DURATION,
             turn_handling=build_turn_handling(),
         )
-        agent = GatewayAgent(
-            profile=profile,
-            instruction=instruction,
-            engine_cache=engine_cache,
-            rewriter=LLMSentenceRewriter(llm_model),
-        )
         latency = TurnLatencyCollector(
             window=DEFAULT_WINDOW_TURNS,
             target_ms=TARGET_TTFT_MS,
             logger=logger,
         )
+        agent = GatewayAgent(
+            profile=profile,
+            instruction=instruction,
+            engine_cache=engine_cache,
+            rewriter=LLMSentenceRewriter(llm_model),
+            latency_collector=latency,
+        )
         session.on("user_state_changed", agent.on_user_state_changed)
         session.on(
             "agent_false_interruption", agent.on_agent_false_interruption
         )
-        session.on("conversation_item_added", latency.on_conversation_item)
+        session.on("conversation_item_added", agent.on_conversation_item)
 
         async def on_shutdown() -> None:
             try:

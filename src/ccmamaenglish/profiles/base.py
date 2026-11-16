@@ -226,6 +226,19 @@ class AgentProfile(Protocol):
         """The session is over; flush or persist any profile state."""
         ...
 
+    def on_assistant_utterance(self, text: str) -> None:
+        """The agent's reply text was finalized.
+
+        The profile never sees the LLM transcript directly; the gateway feeds
+        this notification from the finalized assistant chat item so the parent
+        report can pair a reply with the child turn that prompted it.
+        """
+        ...
+
+    def record_response_latency(self, latency_ms: float) -> None:
+        """Report one measured first-response latency for the parent report."""
+        ...
+
     def get_constraint_card(self, level: int) -> ConstraintCard:
         """Return the static constraint card for level 1-5."""
         ...
