@@ -129,6 +129,8 @@ class StubProfile:
             else dict(constraint_cards)
         )
         self.events: list[EventLogEntry] = []
+        self.assistant_texts: list[str] = []
+        self.response_latencies: list[float] = []
 
     @property
     def instruction(self) -> TurnInstruction:
@@ -154,6 +156,14 @@ class StubProfile:
 
     def on_session_end(self) -> None:
         self._record(EventLogEntry(EventName.SESSION_END))
+
+    def on_assistant_utterance(self, text: str) -> None:
+        self.assistant_texts.append(text)
+        logger.info("stub profile assistant utterance: %r", text)
+
+    def record_response_latency(self, latency_ms: float) -> None:
+        self.response_latencies.append(latency_ms)
+        logger.info("stub profile response latency: %sms", latency_ms)
 
     def get_constraint_card(self, level: int) -> ConstraintCard:
         validate_level(level)

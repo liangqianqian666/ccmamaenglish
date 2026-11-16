@@ -39,6 +39,12 @@ class LocalProfile:
     def on_session_end(self) -> None:
         self.seen.append(EventName.SESSION_END)
 
+    def on_assistant_utterance(self, text: str) -> None:
+        self.seen.append(f"assistant:{text}")
+
+    def record_response_latency(self, latency_ms: float) -> None:
+        self.seen.append(f"latency:{latency_ms}")
+
     def get_constraint_card(self, level: int) -> ConstraintCard:
         return ConstraintCard((), (), 0, 1.0)
 

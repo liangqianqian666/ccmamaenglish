@@ -90,6 +90,7 @@ Silero VAD 断句 → ASR(Paraformer) → LLM(Qwen) → 校验/重写 → TTS(Co
 网关 → Profile（事件）：
   on_utterance(转写, 置信度, 起止时间) / on_silence(时长) / on_barge_in()
   on_turn_end() / on_session_start() / on_session_end()
+  on_assistant_utterance(回复文本) / record_response_latency(首响毫秒)
 
 Profile → 网关（指令）：
   { system_prompt, voice:{音色ID, 语速, 音调}, level, mode(沉浸/支架), 话题hint }
@@ -123,7 +124,16 @@ Profile → 网关（指令）：
 
 ## 7. 实现级待定项（写代码时定）
 
-1. 家长报告的精确字段。
+1. **已定（票 11）——家长报告精确字段：**
+   - 顶层固定五块：`session` / `metrics` / `level_change_events` / `turns` / `parent_action`；全部 JSON 可序列化，只含文本与指标，**不含音频**。
+   - `session`：`session_id`、`child_id`（MVP 单孩子可配置）、`started_at`/`ended_at`（ISO8601 UTC）、`duration_seconds`、`initial_level`/`final_level`、`suggested_action`（`keep` / `suggest_downgrade`）、`suggested_level`（int | null）。
+   - `metrics`：`total_turns`、`fluent_count`、`chinese_fluent_count`、`help_request_count`、`stuck_count`、`scaffold_count`、`avg_response_latency_ms`（无样本时为 0）、`silence_total_ms`、`vocab_unique`、`vocab_target_hit`、`level_change_events`。
+   - `level_change_events[]`：`at`（ISO8601）、`from`/`to`（1–5）、`reason`（`auto_upgrade` / `parent_downgrade`）。
+   - `turns[]`（MVP 全量存）：`seq`、`child_text`、`child_signal`（`fluent` / `partial_success` / `help` / `stuck` / `silence`，分类器 `pending` 映射为 `silence`）、`ai_text`、`ai_mode`（`immersion` / `scaffolding`）、`ai_level`（1–5）、`is_stuck_highlight`。
+   - `parent_action`：`suggested_action`、`parent_decision`（`downgrade` / `keep` | null）、`applied_at`（ISO8601 | null）。
+   - 建议规则：`stuck_count / max(total_turns, 1) ≥ 0.4` 且 `total_turns ≥ 10` → 建议降 1 级（下限 L1），否则 `keep`；阈值由 `ReportConfig` 配置。
+   - 词汇口径：孩子转写按正则 `[A-Za-z]+` 提取、小写去重得 `vocab_unique`；与最终 Level 词汇池交集得 `vocab_target_hit`。
+   - 状态：`ChildEnglishProfile.dump_state()` / `load_state()` 可 JSON 往返并继续同一会话；报告在 `on_session_end` 后由 `build_parent_report()` 一次生成。网关仅在 `CC_REPORT_PATH` 或 `CC_REPORT_DIR` 配置时落盘，默认仅日志、不写入仓库。
 2. CosyVoice 具体音色 ID + 语速映射表。
 3. **已定（票 07）——自纠重写阈值 / 提示词：**
    - **三维校验**：① 句型——句子须完整匹配约束卡的某个槽位模式（`[n]` 等槽位匹配 1–3 个词，`...` 为开放尾）；② 词汇池——内容词须命中该级词汇池，允许简单复数 / 过去式 / `-ing` 变形；冠词、代词、be/do 等功能词及句型骨架词放行；③ 句长——**软边界**：`max_sentence_length + 2` 词才判越界，不做逐句数字截断（避免电报腔）。

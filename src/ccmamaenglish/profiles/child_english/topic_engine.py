@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from importlib import resources
 from pathlib import Path
@@ -256,6 +257,19 @@ class TopicEngine:
     def topic(self) -> str:
         """The topic hint for the next instruction (empty until cold start)."""
         return self._topic
+
+    def dump_state(self) -> dict[str, object]:
+        """Serialize the topic and activity rotation cursor."""
+        return {
+            "topic": self._topic,
+            "last_activity_id": self._last_activity_id,
+        }
+
+    def load_state(self, data: Mapping[str, Any]) -> None:
+        """Restore a snapshot produced by :meth:`dump_state`."""
+        self._topic = str(data.get("topic", ""))
+        last = data.get("last_activity_id")
+        self._last_activity_id = None if last is None else str(last)
 
     def on_utterance(self, transcript: str) -> str:
         """Follow the child's English topic when one is present."""
