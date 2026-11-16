@@ -25,6 +25,12 @@ from ..base import (
     validate_level,
 )
 from .constraint_cards import ConstraintBook, load_constraint_book
+from .scaffolding import (
+    Intervention,
+    LadderStep,
+    NO_INTERVENTION,
+    ScaffoldingLadder,
+)
 from .signal_classifier import (
     LevelChangeEvent,
     SilenceRecord,
@@ -101,6 +107,8 @@ class ChildEnglishProfile:
         self._voice_config = voice_config
         self._mode = mode
         self._topics = TopicEngine(pool=activity_pool, initial_topic=topic_hint)
+        self._ladder = ScaffoldingLadder()
+        self._pending: Intervention = NO_INTERVENTION
 
     @property
     def age(self) -> int:
@@ -137,6 +145,16 @@ class ChildEnglishProfile:
         """Help requests plus stuck turns/silences (ticket 11 reads this)."""
         return self._signals.stuck_count
 
+    @property
+    def ladder_step(self) -> LadderStep:
+        """The current scaffolding rung 0-3 (ticket 11 reads this)."""
+        return self._ladder.step
+
+    @property
+    def scaffold_count(self) -> int:
+        """How many scaffolding interventions fired (ticket 11 reads this)."""
+        return self._ladder.scaffold_count
+
     def on_session_start(self) -> TurnInstruction:
         self._topics.cold_start()
         return self._instruction()
@@ -144,17 +162,21 @@ class ChildEnglishProfile:
     def on_utterance(self, utterance: Utterance) -> None:
         """Follow the child's topic, then classify and auto-upgrade the turn."""
         self._topics.on_utterance(utterance.transcript)
-        self._signals.on_utterance(utterance)
+        signal = self._signals.on_utterance(utterance)
+        self._record_signal(signal)
 
     def on_silence(self, duration: float) -> None:
         """Classify one observed silence, including response-latency gaps."""
-        self._signals.on_silence(duration)
+        signal = self._signals.on_silence(duration)
+        self._record_signal(signal)
 
     def on_barge_in(self) -> None:
         """Barge-in policy lands with the scaffolding ladder (ticket 09)."""
 
     def on_turn_end(self) -> TurnInstruction:
-        return self._instruction()
+        instruction = self._instruction(self._pending)
+        self._pending = NO_INTERVENTION
+        return instruction
 
     def reprompt(self) -> TurnInstruction:
         """Throw a fresh cold-start topic/activity into the conversation.
@@ -165,7 +187,7 @@ class ChildEnglishProfile:
         it leaves the level layer untouched.
         """
         self._topics.reprompt()
-        return self._instruction()
+        return self._instruction(NO_INTERVENTION)
 
     def on_session_end(self) -> None:
         """Session reporting lands in ticket 11."""
@@ -174,13 +196,36 @@ class ChildEnglishProfile:
         """Return the static card for level 1-5, like StubProfile does."""
         return self._book.card(level)
 
-    def _instruction(self) -> TurnInstruction:
+    def _record_signal(self, signal: TurnSignal) -> None:
+        """Feed one classified signal to the ladder for the next instruction.
+
+        A PENDING signal is transparent: it neither advances the ladder nor
+        replaces an already-pending intervention. A level-3 intervention also
+        rotates the topic through ``TopicEngine.reprompt``; the level layer is
+        never touched.
+        """
+        if signal is TurnSignal.PENDING:
+            return
+        intervention = self._ladder.on_signal(signal)
+        if intervention.reset_topic:
+            self._topics.reprompt()
+        self._pending = intervention
+
+    def _instruction(
+        self, intervention: Intervention = NO_INTERVENTION
+    ) -> TurnInstruction:
         level = self.level
         card = self._book.card(level)
+        prompt = self._book.render_prompt(level)
+        if intervention.prompt_hint:
+            prompt = f"{prompt}\n{intervention.prompt_hint}"
+        mode = self._mode
+        if intervention.step is not LadderStep.NONE:
+            mode = intervention.mode
         return TurnInstruction(
-            system_prompt=self._book.render_prompt(level),
+            system_prompt=prompt,
             voice=self._voice_config.voice_for_level(level, card.speed),
             level=level,
-            mode=self._mode,
+            mode=mode,
             topic_hint=self._topics.topic,
         )
