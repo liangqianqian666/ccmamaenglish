@@ -63,7 +63,13 @@ def test_turn_end_keeps_the_current_level_until_later_tickets_land(
     )
     second = profile.on_turn_end()
 
-    assert second == first
+    # Ticket 08 follows the child's topic, so the hint may move; the level
+    # layer (level, prompt, voice, mode) must not.
+    assert second.topic_hint == "cat"
+    assert second.level == first.level
+    assert second.system_prompt == first.system_prompt
+    assert second.voice == first.voice
+    assert second.mode == first.mode
     assert isinstance(second, TurnInstruction)
 
 

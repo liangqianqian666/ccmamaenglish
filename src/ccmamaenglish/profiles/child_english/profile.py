@@ -2,12 +2,15 @@
 
 This class is the only place that ties the submodules together: it resolves the
 initial level from age or an override, asks ``constraint_cards`` for the card
-and prompt, asks ``voice_config`` for the turn's voice, and delegates turn
-signals plus auto-upgrades to ``signal_classifier``. The single-responsibility
-submodules never import each other's internals.
+and prompt, asks ``voice_config`` for the turn's voice, delegates turn signals
+plus auto-upgrades to ``signal_classifier``, and delegates topic following plus
+cold-start activities to ``topic_engine``. The single-responsibility submodules
+never import each other's internals.
 
-Tickets 08/09 extend this same unchanged ``AgentProfile`` seam with topic
-following and the scaffolding ladder.
+Topics and difficulty stay orthogonal: only ``topic_engine`` decides the hint,
+and only ``constraint_cards`` / ``voice_config`` decide the level layer. Ticket
+09 extends this same unchanged ``AgentProfile`` seam with the scaffolding
+ladder, reusing :meth:`ChildEnglishProfile.reprompt`.
 """
 
 from __future__ import annotations
@@ -30,6 +33,7 @@ from .signal_classifier import (
     TurnRecord,
     TurnSignal,
 )
+from .topic_engine import ActivityPool, TopicEngine
 from .voice_config import DEFAULT_VOICE_CONFIG, VoiceConfig
 
 DEFAULT_AGE = 5
@@ -77,6 +81,7 @@ class ChildEnglishProfile:
         age: int | None = None,
         initial_level_override: int | None = None,
         constraint_book: ConstraintBook | None = None,
+        activity_pool: ActivityPool | None = None,
         voice_config: VoiceConfig = DEFAULT_VOICE_CONFIG,
         signal_config: SignalConfig | None = None,
         mode: Mode = "immersion",
@@ -95,7 +100,7 @@ class ChildEnglishProfile:
         )
         self._voice_config = voice_config
         self._mode = mode
-        self._topic_hint = topic_hint
+        self._topics = TopicEngine(pool=activity_pool, initial_topic=topic_hint)
 
     @property
     def age(self) -> int:
@@ -133,10 +138,12 @@ class ChildEnglishProfile:
         return self._signals.stuck_count
 
     def on_session_start(self) -> TurnInstruction:
+        self._topics.cold_start()
         return self._instruction()
 
     def on_utterance(self, utterance: Utterance) -> None:
-        """Classify the finalized turn and apply any consecutive-fluent upgrade."""
+        """Follow the child's topic, then classify and auto-upgrade the turn."""
+        self._topics.on_utterance(utterance.transcript)
         self._signals.on_utterance(utterance)
 
     def on_silence(self, duration: float) -> None:
@@ -147,6 +154,17 @@ class ChildEnglishProfile:
         """Barge-in policy lands with the scaffolding ladder (ticket 09)."""
 
     def on_turn_end(self) -> TurnInstruction:
+        return self._instruction()
+
+    def reprompt(self) -> TurnInstruction:
+        """Throw a fresh cold-start topic/activity into the conversation.
+
+        Tickets 09 (ladder step 3) and 10 (long-silence re-engagement) call
+        this instead of reaching into the topic submodule. It rotates the
+        activity pool so the same activity is never thrown twice in a row, and
+        it leaves the level layer untouched.
+        """
+        self._topics.reprompt()
         return self._instruction()
 
     def on_session_end(self) -> None:
@@ -164,5 +182,5 @@ class ChildEnglishProfile:
             voice=self._voice_config.voice_for_level(level, card.speed),
             level=level,
             mode=self._mode,
-            topic_hint=self._topic_hint,
+            topic_hint=self._topics.topic,
         )

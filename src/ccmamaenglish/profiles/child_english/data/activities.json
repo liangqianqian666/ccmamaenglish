@@ -1,0 +1,20 @@
+{
+  "activities": [
+    {
+      "id": "fruits-colors",
+      "topic": "fruits and colors"
+    },
+    {
+      "id": "animals-sounds",
+      "topic": "animals and their sounds"
+    },
+    {
+      "id": "counting",
+      "topic": "counting together"
+    },
+    {
+      "id": "singing-rhythm",
+      "topic": "singing and rhythm"
+    }
+  ]
+}
