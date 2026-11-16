@@ -1,0 +1,122 @@
+{
+  "age_initial_level": {
+    "3": 1,
+    "4": 1,
+    "5": 2,
+    "6": 2
+  },
+  "levels": {
+    "1": {
+      "sentence_patterns": [
+        "It's a [n].",
+        "Is it [color/size]?",
+        "Do you like [n]?"
+      ],
+      "vocabulary": [
+        "apple",
+        "banana",
+        "ball",
+        "cat",
+        "dog",
+        "red",
+        "blue",
+        "big",
+        "small"
+      ],
+      "max_sentence_length": 4,
+      "speed": 0.65,
+      "expected_response": "one word or a short phrase",
+      "speed_guidance": "very slow, about 0.6-0.7x"
+    },
+    "2": {
+      "sentence_patterns": [
+        "I see a [n].",
+        "[animal] says ...",
+        "It's a [n].",
+        "Do you like [n]?"
+      ],
+      "vocabulary": [
+        "cat",
+        "dog",
+        "bird",
+        "fish",
+        "apple",
+        "banana",
+        "hand",
+        "foot",
+        "nose"
+      ],
+      "max_sentence_length": 6,
+      "speed": 0.75,
+      "expected_response": "a short phrase",
+      "speed_guidance": "slow, about 0.7-0.8x"
+    },
+    "3": {
+      "sentence_patterns": [
+        "Where is the [n]?",
+        "Who is [n]?",
+        "I see a [n].",
+        "The [n] is [place]."
+      ],
+      "vocabulary": [
+        "run",
+        "jump",
+        "walk",
+        "under",
+        "on",
+        "in",
+        "where",
+        "who",
+        "park"
+      ],
+      "max_sentence_length": 10,
+      "speed": 0.8,
+      "expected_response": "a short complete sentence",
+      "speed_guidance": "moderate, about 0.8x"
+    },
+    "4": {
+      "sentence_patterns": [
+        "I like [n] because ...",
+        "[subject] and [subject] are ...",
+        "Where is the [n]?",
+        "I feel [emotion] when ..."
+      ],
+      "vocabulary": [
+        "morning",
+        "night",
+        "happy",
+        "sad",
+        "because",
+        "and",
+        "today",
+        "play"
+      ],
+      "max_sentence_length": 14,
+      "speed": 0.9,
+      "expected_response": "a complete sentence with one detail",
+      "speed_guidance": "steady, about 0.9x"
+    },
+    "5": {
+      "sentence_patterns": [
+        "I went to [place] yesterday.",
+        "I will [action] tomorrow.",
+        "I like [n] because ...",
+        "What did you do ...?"
+      ],
+      "vocabulary": [
+        "yesterday",
+        "tomorrow",
+        "played",
+        "will",
+        "went",
+        "because",
+        "favorite",
+        "again"
+      ],
+      "max_sentence_length": 20,
+      "speed": 1.0,
+      "expected_response": "two or three connected sentences",
+      "speed_guidance": "natural, about 1.0x"
+    }
+  }
+}
