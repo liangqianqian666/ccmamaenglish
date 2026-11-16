@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import logging
 import time
-from collections.abc import AsyncIterable, Callable
+from collections.abc import AsyncIterable, AsyncIterator, Callable
 
 import aiohttp
 from livekit import rtc
@@ -41,6 +41,11 @@ from ..config import (
 )
 from ..profiles.base import AgentProfile, TurnInstruction, Utterance, Voice
 from ..profiles.loader import load_profile
+from .constraints import (
+    ConstraintGuard,
+    LLMSentenceRewriter,
+    SentenceRewriter,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -172,6 +177,7 @@ class GatewayAgent(Agent):
         instruction: TurnInstruction,
         engine_cache: TtsEngineCache,
         agent_is_speaking: Callable[[], bool] | None = None,
+        rewriter: SentenceRewriter | None = None,
     ) -> None:
         super().__init__(
             instructions=instruction.system_prompt,
@@ -180,6 +186,7 @@ class GatewayAgent(Agent):
         self._profile = profile
         self._engine_cache = engine_cache
         self._instruction = instruction
+        self._rewriter = rewriter
         self._silence = SilenceTracker()
         self._agent_is_speaking = (
             agent_is_speaking or self._session_agent_is_speaking
@@ -241,9 +248,34 @@ class GatewayAgent(Agent):
         text: AsyncIterable[str],
         model_settings: ModelSettings,
     ) -> AsyncIterable[rtc.AudioFrame]:
-        """Synthesize with the engine selected by the current instruction."""
+        """Guard the LLM reply, then synthesize with the turn's engine.
+
+        Validation is sentence-by-sentence: a compliant sentence is forwarded
+        as soon as its boundary arrives. Only a violating sentence waits for
+        the single rewrite (or the safe-template fallback), so the TTFT cost is
+        localized and visible in the per-turn guard summary.
+        """
         self._select_engine_for_turn()
-        return Agent.default.tts_node(self, text, model_settings)
+        guard = ConstraintGuard(
+            self._profile.get_constraint_card(self._instruction.level),
+            self._rewriter,
+        )
+        return self._synthesize_guarded(text, guard, model_settings)
+
+    async def _synthesize_guarded(
+        self,
+        text: AsyncIterable[str],
+        guard: ConstraintGuard,
+        model_settings: ModelSettings,
+    ) -> AsyncIterator[rtc.AudioFrame]:
+        level = self._instruction.level
+        try:
+            async for frame in Agent.default.tts_node(
+                self, guard.stream(text), model_settings
+            ):
+                yield frame
+        finally:
+            guard.log_summary(level)
 
     def _select_engine_for_turn(self) -> None:
         """Point the agent's TTS at the engine for the current instruction."""
@@ -289,9 +321,10 @@ async def entrypoint(ctx: JobContext) -> None:
     engine_cache = TtsEngineCache(_engine_factory(http_session))
     resources = SessionResources(engine_cache, http_session)
     try:
+        llm_model = _make_llm()
         session: AgentSession[None] = AgentSession(
             stt=_make_stt(http_session),
-            llm=_make_llm(),
+            llm=llm_model,
             tts=engine_cache.get(instruction.voice),
             vad=silero.VAD.load(),
         )
@@ -299,6 +332,7 @@ async def entrypoint(ctx: JobContext) -> None:
             profile=profile,
             instruction=instruction,
             engine_cache=engine_cache,
+            rewriter=LLMSentenceRewriter(llm_model),
         )
         session.on("user_state_changed", agent.on_user_state_changed)
 
