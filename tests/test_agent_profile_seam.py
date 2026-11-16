@@ -6,8 +6,14 @@ drives profiles synchronously and inspects the instructions they return.
 
 from __future__ import annotations
 
-from ccmamaenglish.profiles.base import Utterance, Voice
+from ccmamaenglish.profiles.base import EventName, Utterance, Voice
 from ccmamaenglish.profiles.stub import StubProfile
+
+
+def test_event_names_remain_plain_readable_strings() -> None:
+    assert EventName.UTTERANCE == "utterance"
+    assert str(EventName.UTTERANCE) == "utterance"
+    assert f"{EventName.UTTERANCE}" == "utterance"
 
 
 def test_stub_profile_logs_lifecycle_events_in_order() -> None:
@@ -24,19 +30,18 @@ def test_stub_profile_logs_lifecycle_events_in_order() -> None:
 
     assert first == second
     assert [event.name for event in profile.events] == [
-        "session_start",
-        "utterance",
-        "turn_end",
-        "silence",
-        "barge_in",
-        "session_end",
+        EventName.SESSION_START,
+        EventName.UTTERANCE,
+        EventName.TURN_END,
+        EventName.SILENCE,
+        EventName.BARGE_IN,
+        EventName.SESSION_END,
     ]
 
-    utterance = profile.events[1]
-    assert utterance.transcript == "I see a cat."
-    assert utterance.confidence == 0.91
-    assert utterance.start == 10.0
-    assert utterance.end == 11.2
+    logged = profile.events[1].utterance
+    assert logged == Utterance(
+        transcript="I see a cat.", confidence=0.91, start=10.0, end=11.2
+    )
     assert profile.events[3].duration == 3.5
 
 

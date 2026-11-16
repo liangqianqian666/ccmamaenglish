@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from ccmamaenglish.profiles.base import (
     ConstraintCard,
+    EventName,
     TurnInstruction,
     Utterance,
     Voice,
@@ -19,24 +20,24 @@ class LocalProfile:
         self.seen: list[str] = []
 
     def on_session_start(self) -> TurnInstruction:
-        self.seen.append("session_start")
+        self.seen.append(EventName.SESSION_START)
         return self._instruction("LOCAL START")
 
     def on_utterance(self, utterance: Utterance) -> None:
-        self.seen.append(f"utterance:{utterance.transcript}")
+        self.seen.append(f"{EventName.UTTERANCE}:{utterance.transcript}")
 
     def on_silence(self, duration: float) -> None:
-        self.seen.append(f"silence:{duration}")
+        self.seen.append(f"{EventName.SILENCE}:{duration}")
 
     def on_barge_in(self) -> None:
-        self.seen.append("barge_in")
+        self.seen.append(EventName.BARGE_IN)
 
     def on_turn_end(self) -> TurnInstruction:
-        self.seen.append("turn_end")
+        self.seen.append(EventName.TURN_END)
         return self._instruction("LOCAL TURN")
 
     def on_session_end(self) -> None:
-        self.seen.append("session_end")
+        self.seen.append(EventName.SESSION_END)
 
     def get_constraint_card(self, level: int) -> ConstraintCard:
         return ConstraintCard((), (), 0, 1.0)
@@ -64,20 +65,20 @@ def test_harness_drives_a_test_local_profile() -> None:
     assert start.system_prompt == "LOCAL START"
     assert turn.system_prompt == "LOCAL TURN"
     assert profile.seen == [
-        "session_start",
-        "utterance:hello",
-        "turn_end",
-        "silence:4.0",
-        "barge_in",
-        "session_end",
+        EventName.SESSION_START,
+        f"{EventName.UTTERANCE}:hello",
+        EventName.TURN_END,
+        f"{EventName.SILENCE}:4.0",
+        EventName.BARGE_IN,
+        EventName.SESSION_END,
     ]
     assert [event.name for event in source.events] == [
-        "session_start",
-        "utterance",
-        "turn_end",
-        "silence",
-        "barge_in",
-        "session_end",
+        EventName.SESSION_START,
+        EventName.UTTERANCE,
+        EventName.TURN_END,
+        EventName.SILENCE,
+        EventName.BARGE_IN,
+        EventName.SESSION_END,
     ]
     assert source.events[1].utterance == Utterance(
         transcript="hello", confidence=0.5, start=1.0, end=2.0

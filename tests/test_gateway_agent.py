@@ -3,17 +3,27 @@
 from __future__ import annotations
 
 import asyncio
+import time
+from collections.abc import AsyncIterator, Callable
 
-from livekit.agents import llm
+from livekit.agents import ModelSettings, llm
+from livekit.agents.voice.events import UserStateChangedEvent
 
 from ccmamaenglish.gateway.main import GatewayAgent, TtsEngineCache
-from ccmamaenglish.profiles.base import Voice
+from ccmamaenglish.profiles.base import EventName, TurnInstruction, Voice
 from ccmamaenglish.profiles.stub import StubProfile
+from tests.support.fakes import FakeEngine
 
 
-class FakeEngine:
-    def __init__(self, voice: Voice) -> None:
-        self.voice = voice
+class RecordingEngineCache:
+    """A cache that records which voice it was asked to select."""
+
+    def __init__(self) -> None:
+        self.voices: list[Voice] = []
+
+    def get(self, voice: Voice) -> FakeEngine:
+        self.voices.append(voice)
+        return FakeEngine(voice)
 
     async def aclose(self) -> None:
         pass
@@ -21,6 +31,32 @@ class FakeEngine:
 
 def _cache() -> TtsEngineCache:
     return TtsEngineCache(lambda voice: FakeEngine(voice))
+
+
+def _agent(
+    profile: StubProfile,
+    *,
+    engine_cache: TtsEngineCache | None = None,
+    agent_is_speaking: Callable[[], bool] | None = None,
+) -> GatewayAgent:
+    return GatewayAgent(
+        profile=profile,
+        instruction=profile.on_session_start(),
+        engine_cache=engine_cache or _cache(),
+        agent_is_speaking=agent_is_speaking,
+    )
+
+
+def _state(old: str, new: str, *, at: float) -> UserStateChangedEvent:
+    return UserStateChangedEvent(old_state=old, new_state=new, created_at=at)
+
+
+async def _text() -> AsyncIterator[str]:
+    yield "hello"
+
+
+def _utterance(profile: StubProfile):
+    return profile.events[1].utterance
 
 
 def test_agent_starts_with_the_profile_instruction() -> None:
@@ -39,11 +75,7 @@ def test_agent_starts_with_the_profile_instruction() -> None:
 
 def test_completed_user_turn_forwards_utterance_and_applies_new_instruction() -> None:
     profile = StubProfile(system_prompt="FIRST")
-    agent = GatewayAgent(
-        profile=profile,
-        instruction=profile.on_session_start(),
-        engine_cache=_cache(),
-    )
+    agent = _agent(profile)
 
     message = llm.ChatMessage(
         role="user",
@@ -54,17 +86,17 @@ def test_completed_user_turn_forwards_utterance_and_applies_new_instruction() ->
         agent.on_user_turn_completed(llm.ChatContext.empty(), message)
     )
 
-    utterance = profile.events[1]
-    assert utterance.name == "utterance"
+    utterance = _utterance(profile)
+    assert utterance is not None
     assert utterance.transcript == "I see a cat."
     assert utterance.confidence == 0.93
     assert utterance.start is not None
     assert utterance.end is not None
     assert utterance.end >= utterance.start
     assert [event.name for event in profile.events] == [
-        "session_start",
-        "utterance",
-        "turn_end",
+        EventName.SESSION_START,
+        EventName.UTTERANCE,
+        EventName.TURN_END,
     ]
     assert agent.instructions == "FIRST"
     assert agent.current_instruction == profile.instruction
@@ -72,13 +104,9 @@ def test_completed_user_turn_forwards_utterance_and_applies_new_instruction() ->
 
 def test_applying_instruction_changes_prompt_and_voice_without_restart() -> None:
     profile = StubProfile(system_prompt="OLD")
-    agent = GatewayAgent(
-        profile=profile,
-        instruction=profile.on_session_start(),
-        engine_cache=_cache(),
-    )
+    agent = _agent(profile)
 
-    new_instruction = profile.instruction.__class__(
+    new_instruction = TurnInstruction(
         system_prompt="NEW",
         voice=Voice("other-voice", speed=0.6, pitch=1.1),
         level=1,
@@ -90,3 +118,158 @@ def test_applying_instruction_changes_prompt_and_voice_without_restart() -> None
     assert agent.instructions == "NEW"
     assert agent.current_instruction == new_instruction
     assert agent.tts.voice == Voice("other-voice", speed=0.6, pitch=1.1)
+
+
+def test_tts_node_selects_the_engine_for_the_current_instruction() -> None:
+    profile = StubProfile(system_prompt="FIRST")
+    cache = RecordingEngineCache()
+    agent = _agent(profile, engine_cache=cache)  # type: ignore[arg-type]
+    cache.voices.clear()
+
+    agent.tts_node(_text(), ModelSettings())
+
+    assert cache.voices == [profile.instruction.voice]
+
+
+def test_non_positive_provider_confidence_is_reported_as_not_reported() -> None:
+    profile = StubProfile()
+    agent = _agent(profile)
+
+    message = llm.ChatMessage(
+        role="user",
+        content=["hello"],
+        transcript_confidence=0.0,
+    )
+    asyncio.run(
+        agent.on_user_turn_completed(llm.ChatContext.empty(), message)
+    )
+
+    assert _utterance(profile).confidence is None
+
+
+def test_absent_provider_confidence_is_reported_as_not_reported() -> None:
+    profile = StubProfile()
+    agent = _agent(profile)
+
+    message = llm.ChatMessage(role="user", content=["hello"])
+    asyncio.run(
+        agent.on_user_turn_completed(llm.ChatContext.empty(), message)
+    )
+
+    assert _utterance(profile).confidence is None
+
+
+def test_reported_confidence_is_preserved() -> None:
+    profile = StubProfile()
+    agent = _agent(profile)
+
+    message = llm.ChatMessage(
+        role="user",
+        content=["hello"],
+        transcript_confidence=0.93,
+    )
+    asyncio.run(
+        agent.on_user_turn_completed(llm.ChatContext.empty(), message)
+    )
+
+    assert _utterance(profile).confidence == 0.93
+
+
+def test_utterance_end_prefers_captured_speech_stop() -> None:
+    profile = StubProfile()
+    agent = _agent(profile, agent_is_speaking=lambda: False)
+    agent.on_user_state_changed(_state("listening", "speaking", at=100.0))
+    agent.on_user_state_changed(_state("speaking", "listening", at=105.0))
+
+    message = llm.ChatMessage(role="user", content=["hi"])
+    asyncio.run(
+        agent.on_user_turn_completed(llm.ChatContext.empty(), message)
+    )
+
+    utterance = _utterance(profile)
+    assert utterance.start == 100.0
+    assert utterance.end == 105.0
+
+
+def test_utterance_bounds_fall_back_to_wall_clock_without_speech_events() -> None:
+    profile = StubProfile()
+    agent = _agent(profile)
+
+    message = llm.ChatMessage(role="user", content=["hi"])
+    before = time.time()
+    asyncio.run(
+        agent.on_user_turn_completed(llm.ChatContext.empty(), message)
+    )
+    after = time.time()
+
+    utterance = _utterance(profile)
+    assert utterance.start == utterance.end
+    assert before <= utterance.end <= after
+
+
+def test_first_speech_onset_does_not_report_silence() -> None:
+    profile = StubProfile()
+    agent = _agent(profile, agent_is_speaking=lambda: False)
+
+    agent.on_user_state_changed(_state("listening", "speaking", at=10.0))
+
+    assert [event.name for event in profile.events] == [EventName.SESSION_START]
+
+
+def test_resumed_speech_reports_the_observed_inter_turn_gap() -> None:
+    profile = StubProfile()
+    agent = _agent(profile, agent_is_speaking=lambda: False)
+
+    agent.on_user_state_changed(_state("listening", "speaking", at=10.0))
+    agent.on_user_state_changed(_state("speaking", "listening", at=12.0))
+    agent.on_user_state_changed(_state("listening", "speaking", at=15.0))
+
+    silences = [
+        event.duration
+        for event in profile.events
+        if event.name is EventName.SILENCE
+    ]
+    assert silences == [3.0]
+
+
+def test_away_reports_silence_since_the_last_speech() -> None:
+    profile = StubProfile()
+    agent = _agent(profile, agent_is_speaking=lambda: False)
+
+    agent.on_user_state_changed(_state("listening", "speaking", at=10.0))
+    agent.on_user_state_changed(_state("speaking", "listening", at=12.0))
+    agent.on_user_state_changed(_state("listening", "away", at=40.0))
+
+    silences = [
+        event.duration
+        for event in profile.events
+        if event.name is EventName.SILENCE
+    ]
+    assert silences == [28.0]
+
+
+def test_barge_in_fires_only_while_the_agent_is_speaking() -> None:
+    speaking_profile = StubProfile()
+    speaking_agent = _agent(
+        speaking_profile, agent_is_speaking=lambda: True
+    )
+    quiet_profile = StubProfile()
+    quiet_agent = _agent(
+        quiet_profile, agent_is_speaking=lambda: False
+    )
+
+    speaking_agent.on_user_state_changed(
+        _state("listening", "speaking", at=1.0)
+    )
+    quiet_agent.on_user_state_changed(
+        _state("listening", "speaking", at=1.0)
+    )
+
+    assert [
+        event
+        for event in speaking_profile.events
+        if event.name is EventName.BARGE_IN
+    ]
+    assert not [
+        event for event in quiet_profile.events if event.name is EventName.BARGE_IN
+    ]
