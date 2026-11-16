@@ -23,6 +23,7 @@ from ..config import (
     new_http_session,
     require_env,
 )
+from ..profiles.child_english.voice_config import DEFAULT_VOICE_ID
 from .samples import SAMPLES_DIR, ensure_sample, read_wav, write_wav
 
 FRAME_MS = 100
@@ -222,7 +223,7 @@ async def check_tts() -> str:
     from livekit.plugins import aliyun
 
     model = env_value("TTS_MODEL", "cosyvoice-v3-flash")
-    voice = env_value("TTS_VOICE", "longanyang")
+    voice = env_value("TTS_VOICE", DEFAULT_VOICE_ID)
     rate = float(env_value("TTS_RATE", "1.0"))
     output = SAMPLES_DIR / "tts_out.wav"
 
