@@ -45,6 +45,52 @@ from ..profiles.loader import load_profile
 logger = logging.getLogger(__name__)
 
 
+class SilenceTracker:
+    """Derive observed silence durations from user speech-state transitions.
+
+    The tracker only records timestamps and reports elapsed seconds. Silence
+    *policy* (how long counts as a prompt, a stuck signal, or session end)
+    belongs to the profile tickets, not to the gateway.
+    """
+
+    def __init__(self) -> None:
+        self._speech_started_at: float | None = None
+        self._speech_ended_at: float | None = None
+
+    @property
+    def speech_started_at(self) -> float | None:
+        return self._speech_started_at
+
+    @property
+    def speech_ended_at(self) -> float | None:
+        return self._speech_ended_at
+
+    def speech_started(self, at: float) -> float | None:
+        """Record a speech onset.
+
+        Returns the gap since the previous speech ended when the child is
+        resuming after a turn, and ``None`` for the first turn.
+        """
+        gap: float | None = None
+        if self._speech_started_at is not None and self._speech_ended_at is not None:
+            gap = max(0.0, at - self._speech_ended_at)
+        self._speech_started_at = at
+        self._speech_ended_at = None
+        return gap
+
+    def speech_stopped(self, at: float) -> None:
+        self._speech_ended_at = at
+
+    def away(self, at: float) -> float:
+        """Observed silence when the child goes away, measured from last speech."""
+        reference = self._speech_ended_at
+        if reference is None:
+            reference = self._speech_started_at
+        if reference is None:
+            reference = at
+        return max(0.0, at - reference)
+
+
 class TtsEngineCache:
     """One Aliyun TTS engine per ``(voice_id, speed, pitch)`` triple.
 
@@ -74,6 +120,43 @@ class TtsEngineCache:
                 logger.exception("failed to close TTS engine")
 
 
+class SessionResources:
+    """Owns the session's engines and HTTP session and closes them once.
+
+    Both the shutdown callback and the entrypoint's error path call
+    :meth:`close_resources`; the flag makes the second call a no-op.
+    """
+
+    def __init__(
+        self,
+        engine_cache: TtsEngineCache,
+        http_session: aiohttp.ClientSession,
+    ) -> None:
+        self._engine_cache = engine_cache
+        self._http_session = http_session
+        self._closed = False
+
+    async def close_resources(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        try:
+            await self._engine_cache.aclose()
+        finally:
+            await self._http_session.close()
+
+
+def _reported_confidence(value: float | None) -> float | None:
+    """Return provider confidence, or ``None`` when it was not reported.
+
+    Some providers (the Aliyun STT plugin among them) hardcode ``0.0`` instead
+    of omitting confidence, so non-positive values mean "not reported".
+    """
+    if value is None or value <= 0:
+        return None
+    return value
+
+
 class GatewayAgent(Agent):
     """Applies ``TurnInstruction`` to the LiveKit agent and feeds the profile.
 
@@ -88,6 +171,7 @@ class GatewayAgent(Agent):
         profile: AgentProfile,
         instruction: TurnInstruction,
         engine_cache: TtsEngineCache,
+        agent_is_speaking: Callable[[], bool] | None = None,
     ) -> None:
         super().__init__(
             instructions=instruction.system_prompt,
@@ -96,8 +180,13 @@ class GatewayAgent(Agent):
         self._profile = profile
         self._engine_cache = engine_cache
         self._instruction = instruction
-        self._speech_started_at: float | None = None
-        self._speech_ended_at: float | None = None
+        self._silence = SilenceTracker()
+        self._agent_is_speaking = (
+            agent_is_speaking or self._session_agent_is_speaking
+        )
+
+    def _session_agent_is_speaking(self) -> bool:
+        return self.session.agent_state == "speaking"
 
     @property
     def current_instruction(self) -> TurnInstruction:
@@ -109,16 +198,18 @@ class GatewayAgent(Agent):
         """Forward the finalized utterance, then apply the next instruction."""
         transcript = (new_message.text_content or "").strip()
         if transcript:
-            ended_at = time.time()
-            started_at = (
-                self._speech_started_at
-                if self._speech_started_at is not None
-                else ended_at
-            )
+            ended_at = self._silence.speech_ended_at
+            if ended_at is None:
+                ended_at = time.time()
+            started_at = self._silence.speech_started_at
+            if started_at is None:
+                started_at = ended_at
             self._profile.on_utterance(
                 Utterance(
                     transcript=transcript,
-                    confidence=new_message.transcript_confidence,
+                    confidence=_reported_confidence(
+                        new_message.transcript_confidence
+                    ),
                     start=started_at,
                     end=ended_at,
                 )
@@ -128,26 +219,22 @@ class GatewayAgent(Agent):
     def on_user_state_changed(self, event: UserStateChangedEvent) -> None:
         """Translate LiveKit user-state transitions into seam events."""
         if event.new_state == "speaking" and event.old_state != "speaking":
-            self._speech_started_at = event.created_at
-            self._speech_ended_at = None
-            if self.session.agent_state == "speaking":
+            gap = self._silence.speech_started(event.created_at)
+            if gap is not None:
+                self._profile.on_silence(gap)
+            if self._agent_is_speaking():
                 self._profile.on_barge_in()
         elif event.old_state == "speaking" and event.new_state != "speaking":
-            self._speech_ended_at = event.created_at
+            self._silence.speech_stopped(event.created_at)
 
         if event.new_state == "away":
-            reference = (
-                self._speech_ended_at
-                or self._speech_started_at
-                or event.created_at
-            )
-            self._profile.on_silence(max(0.0, event.created_at - reference))
+            self._profile.on_silence(self._silence.away(event.created_at))
 
     async def apply_instruction(self, instruction: TurnInstruction) -> None:
         """Apply prompt and voice for upcoming replies without restarting."""
         self._instruction = instruction
         await self.update_instructions(instruction.system_prompt)
-        self._tts = self._engine_cache.get(instruction.voice)
+        self._select_engine_for_turn()
 
     def tts_node(
         self,
@@ -155,10 +242,12 @@ class GatewayAgent(Agent):
         model_settings: ModelSettings,
     ) -> AsyncIterable[rtc.AudioFrame]:
         """Synthesize with the engine selected by the current instruction."""
-        engine = self._engine_cache.get(self._instruction.voice)
-        if self._tts is not engine:
-            self._tts = engine
+        self._select_engine_for_turn()
         return Agent.default.tts_node(self, text, model_settings)
+
+    def _select_engine_for_turn(self) -> None:
+        """Point the agent's TTS at the engine for the current instruction."""
+        self._tts = self._engine_cache.get(self._instruction.voice)
 
 
 def _make_stt(http_session: aiohttp.ClientSession) -> agents_stt.STT:
@@ -198,6 +287,7 @@ async def entrypoint(ctx: JobContext) -> None:
 
     http_session = new_http_session()
     engine_cache = TtsEngineCache(_engine_factory(http_session))
+    resources = SessionResources(engine_cache, http_session)
     try:
         session: AgentSession[None] = AgentSession(
             stt=_make_stt(http_session),
@@ -216,8 +306,7 @@ async def entrypoint(ctx: JobContext) -> None:
             try:
                 profile.on_session_end()
             finally:
-                await engine_cache.aclose()
-                await http_session.close()
+                await resources.close_resources()
 
         ctx.add_shutdown_callback(on_shutdown)
         await ctx.connect()
@@ -229,8 +318,7 @@ async def entrypoint(ctx: JobContext) -> None:
             instruction.voice.voice_id,
         )
     except Exception:
-        await engine_cache.aclose()
-        await http_session.close()
+        await resources.close_resources()
         raise
 
 

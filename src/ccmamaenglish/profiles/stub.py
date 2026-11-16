@@ -12,7 +12,15 @@ import logging
 from collections.abc import Mapping
 from dataclasses import dataclass
 
-from .base import ConstraintCard, Mode, TurnInstruction, Utterance, Voice
+from .base import (
+    ConstraintCard,
+    EventName,
+    Mode,
+    TurnInstruction,
+    Utterance,
+    Voice,
+    validate_level,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -90,11 +98,8 @@ DEFAULT_CONSTRAINT_CARDS: dict[int, ConstraintCard] = {
 class EventLogEntry:
     """One profile event, retained for assertions and troubleshooting."""
 
-    name: str
-    transcript: str | None = None
-    confidence: float | None = None
-    start: float | None = None
-    end: float | None = None
+    name: EventName
+    utterance: Utterance | None = None
     duration: float | None = None
 
 
@@ -130,36 +135,27 @@ class StubProfile:
         return self._instruction
 
     def on_session_start(self) -> TurnInstruction:
-        self._record(EventLogEntry("session_start"))
+        self._record(EventLogEntry(EventName.SESSION_START))
         return self._instruction
 
     def on_utterance(self, utterance: Utterance) -> None:
-        self._record(
-            EventLogEntry(
-                "utterance",
-                transcript=utterance.transcript,
-                confidence=utterance.confidence,
-                start=utterance.start,
-                end=utterance.end,
-            )
-        )
+        self._record(EventLogEntry(EventName.UTTERANCE, utterance=utterance))
 
     def on_silence(self, duration: float) -> None:
-        self._record(EventLogEntry("silence", duration=duration))
+        self._record(EventLogEntry(EventName.SILENCE, duration=duration))
 
     def on_barge_in(self) -> None:
-        self._record(EventLogEntry("barge_in"))
+        self._record(EventLogEntry(EventName.BARGE_IN))
 
     def on_turn_end(self) -> TurnInstruction:
-        self._record(EventLogEntry("turn_end"))
+        self._record(EventLogEntry(EventName.TURN_END))
         return self._instruction
 
     def on_session_end(self) -> None:
-        self._record(EventLogEntry("session_end"))
+        self._record(EventLogEntry(EventName.SESSION_END))
 
     def get_constraint_card(self, level: int) -> ConstraintCard:
-        if isinstance(level, bool) or not isinstance(level, int):
-            raise TypeError(f"level must be an int, got {type(level).__name__}")
+        validate_level(level)
         try:
             return self._cards[level]
         except KeyError:

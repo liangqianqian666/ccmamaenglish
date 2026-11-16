@@ -6,8 +6,25 @@ from typing import Any
 
 import pytest
 
-from ccmamaenglish.profiles.base import AgentProfile, ConstraintCard
+from ccmamaenglish.profiles.base import AgentProfile, ConstraintCard, validate_level
 from ccmamaenglish.profiles.stub import StubProfile
+
+
+@pytest.mark.parametrize("level", [1, 2, 3, 4, 5])
+def test_validate_level_accepts_levels_one_through_five(level: int) -> None:
+    assert validate_level(level) is None
+
+
+@pytest.mark.parametrize("level", ["1", 1.5, None, True, False])
+def test_validate_level_rejects_non_integers(level: Any) -> None:
+    with pytest.raises(TypeError):
+        validate_level(level)
+
+
+@pytest.mark.parametrize("level", [0, 6, -1, 99])
+def test_validate_level_rejects_out_of_range_levels(level: int) -> None:
+    with pytest.raises(ValueError):
+        validate_level(level)
 
 
 def test_stub_implements_the_agent_profile_protocol() -> None:
