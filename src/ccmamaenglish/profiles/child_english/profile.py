@@ -2,12 +2,12 @@
 
 This class is the only place that ties the submodules together: it resolves the
 initial level from age or an override, asks ``constraint_cards`` for the card
-and prompt, and asks ``voice_config`` for the turn's voice. The four
-single-responsibility submodules never import each other's internals.
+and prompt, asks ``voice_config`` for the turn's voice, and delegates turn
+signals plus auto-upgrades to ``signal_classifier``. The single-responsibility
+submodules never import each other's internals.
 
-Tickets 06/08/09 extend the behavior behind this unchanged ``AgentProfile``
-seam: this slice keeps the level fixed for the whole session and simply returns
-the same deterministic instruction for every turn.
+Tickets 08/09 extend this same unchanged ``AgentProfile`` seam with topic
+following and the scaffolding ladder.
 """
 
 from __future__ import annotations
@@ -22,6 +22,14 @@ from ..base import (
     validate_level,
 )
 from .constraint_cards import ConstraintBook, load_constraint_book
+from .signal_classifier import (
+    LevelChangeEvent,
+    SilenceRecord,
+    SignalClassifier,
+    SignalConfig,
+    TurnRecord,
+    TurnSignal,
+)
 from .voice_config import DEFAULT_VOICE_CONFIG, VoiceConfig
 
 DEFAULT_AGE = 5
@@ -70,6 +78,7 @@ class ChildEnglishProfile:
         initial_level_override: int | None = None,
         constraint_book: ConstraintBook | None = None,
         voice_config: VoiceConfig = DEFAULT_VOICE_CONFIG,
+        signal_config: SignalConfig | None = None,
         mode: Mode = "immersion",
         topic_hint: str = "",
     ) -> None:
@@ -80,7 +89,10 @@ class ChildEnglishProfile:
         # is removed.
         age_level = self._book.level_for_age(self._age)
         override = _resolve_override(initial_level_override)
-        self._level = override if override is not None else age_level
+        initial_level = override if override is not None else age_level
+        self._signals = SignalClassifier(
+            config=signal_config, initial_level=initial_level
+        )
         self._voice_config = voice_config
         self._mode = mode
         self._topic_hint = topic_hint
@@ -92,17 +104,44 @@ class ChildEnglishProfile:
 
     @property
     def level(self) -> int:
-        """The current level (fixed for this ticket's slice)."""
-        return self._level
+        """The current level, upgraded by the signal classifier."""
+        return self._signals.level
+
+    @property
+    def level_changes(self) -> tuple[LevelChangeEvent, ...]:
+        """Ordered level transitions (ticket 11 reads this)."""
+        return self._signals.level_changes
+
+    @property
+    def last_signal(self) -> TurnSignal | None:
+        """The most recent turn/silence classification (ticket 11 reads this)."""
+        return self._signals.last_signal
+
+    @property
+    def turns(self) -> tuple[TurnRecord, ...]:
+        """Ordered per-turn classification history (ticket 11 reads this)."""
+        return self._signals.turns
+
+    @property
+    def silences(self) -> tuple[SilenceRecord, ...]:
+        """Ordered silence history (ticket 11 reads this)."""
+        return self._signals.silences
+
+    @property
+    def stuck_count(self) -> int:
+        """Help requests plus stuck turns/silences (ticket 11 reads this)."""
+        return self._signals.stuck_count
 
     def on_session_start(self) -> TurnInstruction:
         return self._instruction()
 
     def on_utterance(self, utterance: Utterance) -> None:
-        """Signal classification and upgrades land in ticket 06."""
+        """Classify the finalized turn and apply any consecutive-fluent upgrade."""
+        self._signals.on_utterance(utterance)
 
     def on_silence(self, duration: float) -> None:
-        """Silence policy lands in tickets 06/09/10."""
+        """Classify one observed silence, including response-latency gaps."""
+        self._signals.on_silence(duration)
 
     def on_barge_in(self) -> None:
         """Barge-in policy lands with the scaffolding ladder (ticket 09)."""
@@ -118,11 +157,12 @@ class ChildEnglishProfile:
         return self._book.card(level)
 
     def _instruction(self) -> TurnInstruction:
-        card = self._book.card(self._level)
+        level = self.level
+        card = self._book.card(level)
         return TurnInstruction(
-            system_prompt=self._book.render_prompt(self._level),
-            voice=self._voice_config.voice_for_level(self._level, card.speed),
-            level=self._level,
+            system_prompt=self._book.render_prompt(level),
+            voice=self._voice_config.voice_for_level(level, card.speed),
+            level=level,
             mode=self._mode,
             topic_hint=self._topic_hint,
         )
