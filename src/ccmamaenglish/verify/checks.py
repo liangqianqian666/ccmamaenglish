@@ -16,7 +16,13 @@ from typing import Protocol
 import numpy as np
 from livekit import rtc
 
-from ..config import DASHSCOPE_VARS, LIVEKIT_VARS, env_value, require_env
+from ..config import (
+    DASHSCOPE_VARS,
+    LIVEKIT_VARS,
+    env_value,
+    new_http_session,
+    require_env,
+)
 from .samples import SAMPLES_DIR, ensure_sample, read_wav, write_wav
 
 FRAME_MS = 100
@@ -129,7 +135,6 @@ async def check_asr(
 ) -> str:
     """Stream a WAV through Paraformer and require a final transcript."""
     require_env(*DASHSCOPE_VARS)
-    import aiohttp
     from livekit.agents import stt as agents_stt
     from livekit.plugins import aliyun
 
@@ -141,7 +146,7 @@ async def check_asr(
         raise ValueError(f"{path} must be 16 kHz, got {sample_rate} Hz")
 
     finals: list[str] = []
-    async with aiohttp.ClientSession() as session:
+    async with new_http_session() as session:
         recognizer = aliyun.STT(
             language=language, model=model, http_session=session
         )
@@ -214,7 +219,6 @@ async def check_llm() -> str:
 async def check_tts() -> str:
     """Synthesize a sentence with CosyVoice and save it for listening."""
     require_env(*DASHSCOPE_VARS)
-    import aiohttp
     from livekit.plugins import aliyun
 
     model = env_value("TTS_MODEL", "cosyvoice-v3-flash")
@@ -225,22 +229,25 @@ async def check_tts() -> str:
     pcm = bytearray()
     frames = 0
     first_audio_seconds: float | None = None
-    async with aiohttp.ClientSession() as session:
+    async with new_http_session() as session:
         engine = aliyun.TTS(
             model=model, voice=voice, rate=rate, http_session=session
         )
         sample_rate = engine.sample_rate
+        # This plugin version implements only the streaming API; synthesize()
+        # intentionally raises NotImplementedError.
+        stream = engine.stream()
         started = time.perf_counter()
         try:
-            async with engine.synthesize(
-                "Hello! It's a red apple. Do you like apples?"
-            ) as stream:
-                async for audio in stream:
-                    if first_audio_seconds is None:
-                        first_audio_seconds = time.perf_counter() - started
-                    pcm.extend(audio.frame.data)
-                    frames += 1
+            stream.push_text("Hello! It's a red apple. Do you like apples?")
+            stream.end_input()
+            async for audio in stream:
+                if first_audio_seconds is None:
+                    first_audio_seconds = time.perf_counter() - started
+                pcm.extend(audio.frame.data)
+                frames += 1
         finally:
+            await stream.aclose()
             await engine.aclose()
 
     if not pcm:

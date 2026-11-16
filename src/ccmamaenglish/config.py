@@ -8,8 +8,11 @@ not part of this module.
 from __future__ import annotations
 
 import os
+import ssl
 from pathlib import Path
 
+import aiohttp
+import certifi
 from dotenv import load_dotenv
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -47,3 +50,18 @@ def require_env(*names: str, env_file: Path | None = None) -> dict[str, str]:
 def env_value(name: str, default: str) -> str:
     """Read an optional variable, falling back to ``default`` when unset/empty."""
     return os.environ.get(name) or default
+
+
+def ssl_context() -> ssl.SSLContext:
+    """TLS context that trusts certifi's CA bundle.
+
+    Framework Python builds on macOS do not expose a system CA store to
+    ``ssl.create_default_context()``; aiohttp then fails DashScope calls with
+    CERTIFICATE_VERIFY_FAILED. Every plugin HTTP session must use this context.
+    """
+    return ssl.create_default_context(cafile=certifi.where())
+
+
+def new_http_session() -> aiohttp.ClientSession:
+    """Create an aiohttp session wired with :func:`ssl_context`."""
+    return aiohttp.ClientSession(connector=aiohttp.TCPConnector(ssl=ssl_context()))

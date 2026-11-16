@@ -8,6 +8,7 @@ dependencies = [
     "livekit-plugins-aliyun>=1.8.10,<1.9",
     "livekit-plugins-silero>=1.8.11,<1.9",
     "aiohttp>=3.10.10",
+    "certifi>=2024.2.2",
     "numpy>=1.26",
     "python-dotenv>=1.0",
 ]
