@@ -141,8 +141,9 @@ class StubProfile:
     def on_utterance(self, utterance: Utterance) -> None:
         self._record(EventLogEntry(EventName.UTTERANCE, utterance=utterance))
 
-    def on_silence(self, duration: float) -> None:
+    def on_silence(self, duration: float) -> TurnInstruction | None:
         self._record(EventLogEntry(EventName.SILENCE, duration=duration))
+        return None
 
     def on_barge_in(self) -> None:
         self._record(EventLogEntry(EventName.BARGE_IN))

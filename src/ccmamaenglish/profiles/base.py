@@ -6,8 +6,10 @@ deterministic and lets the fake event source test harness run without audio or
 network access.
 
 Lifecycle events that produce a new instruction (``on_session_start`` and
-``on_turn_end``) return a :class:`TurnInstruction`. The remaining events are
-notifications and return ``None``.
+``on_turn_end``) return a :class:`TurnInstruction`. ``on_silence`` may also
+return one: a returned instruction means proactive speech the gateway should
+say without waiting for a child turn (a scaffold prompt, a re-prompt, or a
+goodbye). The remaining events are notifications and return ``None``.
 """
 
 from __future__ import annotations
@@ -89,7 +91,13 @@ class TurnInstruction:
     """Everything the gateway needs to act on one turn.
 
     The gateway applies ``system_prompt`` to the LiveKit agent and routes
-    synthesis through the TTS engine selected by ``voice``.
+    synthesis through the TTS engine selected by ``voice``. ``proactive_text``
+    is fixed text to say immediately, without waiting for a child turn; it is
+    empty for ordinary turns. ``end_session`` means the proactive text is a
+    goodbye and the gateway should close the session after saying it.
+
+    Both fields default to the previous no-op behavior, so every existing
+    construction and equality check keeps working unchanged.
     """
 
     system_prompt: str
@@ -97,6 +105,8 @@ class TurnInstruction:
     level: int
     mode: Mode
     topic_hint: str = ""
+    proactive_text: str = ""
+    end_session: bool = False
 
 
 @dataclass(frozen=True)
@@ -125,8 +135,14 @@ class AgentProfile(Protocol):
         """A child utterance was finalized."""
         ...
 
-    def on_silence(self, duration: float) -> None:
-        """The child has been silent for ``duration`` seconds."""
+    def on_silence(self, duration: float) -> TurnInstruction | None:
+        """The child has been silent for ``duration`` seconds.
+
+        Return a :class:`TurnInstruction` when the profile wants the gateway to
+        speak ``proactive_text`` without a child turn (a scaffold prompt, a
+        re-prompt, or a goodbye with ``end_session=True``). Return ``None`` for
+        a silence that should only be observed, not acted on.
+        """
         ...
 
     def on_barge_in(self) -> None:
