@@ -1,7 +1,8 @@
 """Load an :class:`AgentProfile` from an import string.
 
 The gateway imports :func:`load_profile` and never a concrete profile class.
-``AGENT_PROFILE`` uses ``module:attr`` syntax, for example::
+``AGENT_PROFILE`` uses ``module:attr`` syntax. The product default is the real
+child-English profile; override it for seam demos, for example::
 
     AGENT_PROFILE=ccmamaenglish.profiles.stub:StubProfile
 
@@ -17,7 +18,9 @@ from typing import cast
 from ..config import env_value
 from .base import AgentProfile
 
-DEFAULT_PROFILE_SPEC = "ccmamaenglish.profiles.stub:StubProfile"
+DEFAULT_PROFILE_SPEC = (
+    "ccmamaenglish.profiles.child_english:ChildEnglishProfile"
+)
 
 
 class ProfileLoadError(RuntimeError):
