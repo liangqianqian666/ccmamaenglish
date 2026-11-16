@@ -1,0 +1,274 @@
+"""Ticket 12: silent-screen H5 demo server and page.
+
+All tests are audio- and network-free: token signing is offline, and the HTTP
+server tests bind an ephemeral loopback port only. No real secrets are used.
+"""
+
+from __future__ import annotations
+
+import json
+import threading
+import urllib.error
+import urllib.request
+from collections.abc import Iterator
+from http.server import ThreadingHTTPServer
+from html.parser import HTMLParser
+from pathlib import Path
+from typing import Any
+
+import jwt
+import pytest
+
+from ccmamaenglish.config import MissingEnvError
+from tools import h5_demo
+
+FAKE_SECRET = "test-secret-test-secret-test-secret"
+FAKE_ENV = {
+    "LIVEKIT_URL": "wss://demo.invalid",
+    "LIVEKIT_API_KEY": "testkey",
+    "LIVEKIT_API_SECRET": FAKE_SECRET,
+}
+FORBIDDEN_GRANTS = (
+    "roomCreate",
+    "roomList",
+    "roomRecord",
+    "roomAdmin",
+    "ingressAdmin",
+    "agent",
+)
+
+
+def claims_of(token: str) -> dict[str, Any]:
+    return jwt.decode(token, FAKE_SECRET, algorithms=["HS256"])
+
+
+def fake_config() -> h5_demo.H5Config:
+    return h5_demo.H5Config.from_env(FAKE_ENV)
+
+
+def test_minted_token_joins_exactly_one_server_generated_room() -> None:
+    config = fake_config()
+
+    claims = claims_of(h5_demo.mint_join_token(config))
+
+    assert claims["video"]["roomJoin"] is True
+    assert claims["video"]["room"] == config.room
+    assert config.room.startswith("cc-demo-")
+    assert claims["iss"] == "testkey"
+
+
+def test_minted_token_is_mic_only_and_cannot_publish_other_sources() -> None:
+    config = fake_config()
+
+    video = claims_of(h5_demo.mint_join_token(config))["video"]
+
+    assert video["canPublish"] is True
+    assert video["canPublishSources"] == ["microphone"]
+    assert video["canSubscribe"] is True
+    assert video["canPublishData"] is False
+    for grant in FORBIDDEN_GRANTS:
+        assert not video.get(grant), f"child token must not grant {grant}"
+
+
+def test_minted_token_has_a_short_ttl() -> None:
+    config = fake_config()
+
+    claims = claims_of(h5_demo.mint_join_token(config))
+
+    lifetime = claims["exp"] - claims["nbf"]
+    assert 14 * 60 < lifetime <= 15 * 60
+
+
+def test_minted_token_generates_a_fresh_child_identity_each_time() -> None:
+    config = fake_config()
+
+    first = claims_of(h5_demo.mint_join_token(config))
+    second = claims_of(h5_demo.mint_join_token(config))
+
+    assert first["sub"].startswith("child-")
+    assert second["sub"].startswith("child-")
+    assert first["sub"] != second["sub"]
+
+
+def test_page_path_points_at_a_single_html_file() -> None:
+    assert h5_demo.PAGE.name == "index.html"
+    assert Path(h5_demo.PAGE).is_file()
+
+
+def page_html() -> str:
+    return h5_demo.PAGE.read_text(encoding="utf-8")
+
+
+def test_page_has_one_start_pause_control_and_a_static_scene() -> None:
+    html = page_html()
+
+    assert html.count('id="btn"') == 1
+    assert 'data-state="paused"' in html
+    assert 'aria-label="开始"' in html
+    assert html.count("<svg") >= 3  # static scene plus play/pause icons
+
+
+def test_page_wires_start_pause_and_mic_semantics() -> None:
+    html = page_html()
+
+    for call in (
+        "room.startAudio()",
+        "setMicrophoneEnabled(true)",
+        "setMicrophoneEnabled(false)",
+        "stopMicTrackOnMute: true",
+        "disconnect(true)",
+        "fetch('/token'",
+    ):
+        assert call in html, f"page is missing {call}"
+
+
+def test_page_uses_the_pinned_cdn_bundle() -> None:
+    html = page_html()
+
+    assert "livekit-client@2.24.1/dist/livekit-client.umd.js" in html
+    assert "@latest" not in html
+
+
+def test_page_is_static_while_idle() -> None:
+    html = page_html()
+
+    assert "@keyframes" not in html
+    assert "requestAnimationFrame" not in html
+    assert "<video" not in html
+
+
+class _VisibleText(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__()
+        self._in_body = False
+        self._in_script = 0
+        self.texts: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag == "body":
+            self._in_body = True
+        elif tag in ("script", "style"):
+            self._in_script += 1
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "body":
+            self._in_body = False
+        elif tag in ("script", "style") and self._in_script:
+            self._in_script -= 1
+
+    def handle_data(self, data: str) -> None:
+        if self._in_body and not self._in_script and data.strip():
+            self.texts.append(data.strip())
+
+
+def test_page_body_contains_no_transcript_caption_or_conversation_text() -> None:
+    html = page_html()
+    collector = _VisibleText()
+    collector.feed(html)
+
+    assert collector.texts == []
+    lowered = html.lower()
+    for term in ("transcript", "caption", "subtitle"):
+        assert term not in lowered, f"page must not contain {term!r}"
+
+
+def test_missing_livekit_credentials_fail_loudly() -> None:
+    with pytest.raises(MissingEnvError) as raised:
+        h5_demo.H5Config.from_env({})
+
+    assert set(raised.value.missing) == {"LIVEKIT_URL", "LIVEKIT_API_KEY", "LIVEKIT_API_SECRET"}
+
+
+def test_partial_credentials_name_only_the_missing_variables() -> None:
+    env = {"LIVEKIT_URL": "wss://demo.invalid", "LIVEKIT_API_KEY": "testkey"}
+
+    with pytest.raises(MissingEnvError) as raised:
+        h5_demo.H5Config.from_env(env)
+
+    assert raised.value.missing == ("LIVEKIT_API_SECRET",)
+
+
+@pytest.fixture()
+def server() -> Iterator[tuple[h5_demo.H5Config, ThreadingHTTPServer]]:
+    config = fake_config()
+    httpd = h5_demo.make_server(config, "127.0.0.1", 0)
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield config, httpd
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+        thread.join()
+
+
+def fetch(server: ThreadingHTTPServer, path: str) -> tuple[int, dict[str, str], bytes]:
+    host, port = server.server_address[:2]
+    request = urllib.request.Request(f"http://{host}:{port}{path}")
+    try:
+        with urllib.request.urlopen(request, timeout=5) as response:
+            headers = {k.lower(): v for k, v in response.headers.items()}
+            return response.status, headers, response.read()
+    except urllib.error.HTTPError as error:
+        headers = {k.lower(): v for k, v in error.headers.items()}
+        return error.code, headers, error.read()
+
+
+def test_server_serves_the_single_page_at_the_root(server: tuple[h5_demo.H5Config, ThreadingHTTPServer]) -> None:
+    _, httpd = server
+
+    status, headers, body = fetch(httpd, "/")
+
+    assert status == 200
+    assert headers["content-type"].startswith("text/html")
+    assert body == h5_demo.PAGE.read_bytes()
+
+
+def test_token_endpoint_returns_url_and_a_token_for_the_fixed_room(
+    server: tuple[h5_demo.H5Config, ThreadingHTTPServer],
+) -> None:
+    config, httpd = server
+
+    status, headers, body = fetch(httpd, "/token")
+    payload = json.loads(body)
+
+    assert status == 200
+    assert headers["cache-control"] == "no-store"
+    assert payload["url"] == config.livekit_url
+    assert claims_of(payload["token"])["video"]["room"] == config.room
+
+
+def test_token_endpoint_ignores_client_supplied_room_and_identity(
+    server: tuple[h5_demo.H5Config, ThreadingHTTPServer],
+) -> None:
+    config, httpd = server
+
+    status, _, body = fetch(httpd, "/token?room=evil&identity=mallory&k=whatever")
+
+    assert status == 200
+    claims = claims_of(json.loads(body)["token"])
+    assert claims["video"]["room"] == config.room
+    assert claims["sub"] != "mallory"
+    assert claims["sub"].startswith("child-")
+
+
+def test_token_endpoint_enforces_the_optional_gate() -> None:
+    config = h5_demo.H5Config(
+        livekit_url=FAKE_ENV["LIVEKIT_URL"],
+        api_key=FAKE_ENV["LIVEKIT_API_KEY"],
+        api_secret=FAKE_SECRET,
+        room="cc-demo-gate",
+        gate="sekrit",
+    )
+    httpd = h5_demo.make_server(config, "127.0.0.1", 0)
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    try:
+        assert fetch(httpd, "/token")[0] == 403
+        assert fetch(httpd, "/token?k=wrong")[0] == 403
+        assert fetch(httpd, "/token?k=sekrit")[0] == 200
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+        thread.join()
+
