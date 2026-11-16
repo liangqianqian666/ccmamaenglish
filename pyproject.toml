@@ -21,6 +21,7 @@ dev = [
 
 [project.scripts]
 cc-verify = "ccmamaenglish.verify.__main__:main"
+cc-agent = "ccmamaenglish.gateway.main:main"
 
 [build-system]
 requires = ["setuptools>=68"]
@@ -31,6 +32,7 @@ where = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["src"]
 
 [tool.mypy]
 mypy_path = "src"
