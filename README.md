@@ -72,12 +72,63 @@
 测试音频由 `ccmamaenglish.verify.samples` 用 macOS `say` 首次自动生成到 `samples/`
 （已 gitignore），也可通过 `--audio` 传入自己的 16 kHz 单声道 WAV。
 
+## 运行语音 Agent
+
+链式管线：Silero VAD 断句 → Paraformer ASR → Qwen LLM → CosyVoice TTS，由
+LiveKit Agents worker 承载。先按上面的“人工步骤”填好 `.env`，再重新安装一次以生成
+`cc-agent` 命令（新增 console script）：
+
+```bash
+.venv/bin/pip install -e ".[dev]"
+
+# 开发模式（热重载）：用于 LiveKit Agents Playground 联调
+.venv/bin/cc-agent dev
+
+# 生产模式：Worker 常驻
+.venv/bin/cc-agent start
+
+# 等价写法
+.venv/bin/python -m ccmamaenglish.gateway dev
+```
+
+`dev` / `start` 由 LiveKit Agents 自带 CLI 解析；LiveKit 连接信息读 `LIVEKIT_URL`
+等环境变量，ASR / LLM / TTS 读 `DASHSCOPE_API_KEY`。Playground 里真正说话、听到流式英文
+回复属于**人工验收步骤**，需用真实密钥完成。
+
+### Profile seam（业务插件）
+
+网关只依赖 `AgentProfile` 抽象接口，不 import 任何具体 Profile 类。会话启动时通过
+`AGENT_PROFILE`（`module:attr`）加载实现，默认 `ccmamaenglish.profiles.stub:StubProfile`：
+
+```bash
+# 换业务插件 = 换一个导入字符串，网关零改动
+AGENT_PROFILE=ccmamaenglish.profiles.stub:StubProfile
+```
+
+`StubProfile` 返回固定指令并记录全部事件（`on_session_start` / `on_utterance` /
+`on_silence` / `on_barge_in` / `on_turn_end` / `on_session_end`），供后续票替换为真实
+状态机。约束卡通过 `AgentProfile.get_constraint_card(level)` 暴露给网关侧校验器。
+
+## 测试
+
+```bash
+.venv/bin/pytest        # 无需音频 / 网络
+.venv/bin/mypy src
+```
+
+`tests/support/event_source.py` 提供可复用的假网关事件源，任何 `AgentProfile`
+实现都可以用它喂合成事件并断言指令输出。
+
 ## 目录结构
 
 ```
 src/ccmamaenglish/
   config.py            # .env 加载与缺变量报错
   verify/              # 票 01 的五个依赖验证脚本
+  profiles/            # AgentProfile seam：base / loader / StubProfile
+  gateway/             # LiveKit Agents worker（cc-agent）
+tests/
+  support/             # 假事件源测试 harness
 pyproject.toml
 .env.example
 samples/               # 本地生成，不进版本库
