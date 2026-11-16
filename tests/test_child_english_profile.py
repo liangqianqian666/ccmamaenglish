@@ -22,6 +22,10 @@ from ccmamaenglish.profiles.child_english.constraint_cards import (
     DATA_PACKAGE,
     load_constraint_book,
 )
+from ccmamaenglish.profiles.child_english.voice_config import (
+    DEFAULT_VOICE_CONFIG,
+    DEFAULT_VOICE_ID,
+)
 
 
 def _clear_level_env(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -128,10 +132,11 @@ def test_voice_comes_from_voice_config_with_the_level_speed(
     profile = ChildEnglishProfile()
 
     instruction = profile.on_session_start()
-    card = profile.get_constraint_card(instruction.level)
 
     assert instruction.voice == Voice(
-        voice_id="longanyang", speed=card.speed, pitch=1.0
+        voice_id=DEFAULT_VOICE_ID,
+        speed=DEFAULT_VOICE_CONFIG.speed_by_level[instruction.level],
+        pitch=1.0,
     )
 
 
