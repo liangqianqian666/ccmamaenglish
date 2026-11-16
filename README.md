@@ -6,8 +6,9 @@
 
 ## 当前进度
 
-- **票 01 环境与凭证就绪**：脚手架、`.env.example`、五个最小调用验证脚本已完成。
-  Silero VAD 已在本机通过；LiveKit / Paraformer / Qwen / CosyVoice 四项等待真实密钥后跑通。
+- **票 01 环境与凭证就绪**：五项真实调用全部通过（LiveKit / Paraformer / Qwen / CosyVoice / Silero VAD）。
+- **票 02 管线 + AgentProfile seam**：链式语音管线已跑通（合成房间端到端验证），网关只依赖
+  `AgentProfile` 抽象；`StubProfile` + 假事件源测试 harness 已就位。下一批前沿：03 / 04 / 12。
 
 ## 技术栈
 
