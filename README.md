@@ -110,6 +110,45 @@ AGENT_PROFILE=ccmamaenglish.profiles.stub:StubProfile
 `on_silence` / `on_barge_in` / `on_turn_end` / `on_session_end`），供后续票替换为真实
 状态机。约束卡通过 `AgentProfile.get_constraint_card(level)` 暴露给网关侧校验器。
 
+### Barge-in 与 TTFT（票 03）
+
+**保守打断配置**集中在 `src/ccmamaenglish/gateway/main.py` 顶部的
+`BARGE_IN_*` 常量与 `build_turn_handling()`，调参只改这一处：
+
+| 参数 | 值 | 作用 |
+|---|---|---|
+| `min_duration` | `0.20` s | VAD 连续发声多久才进入打断候选 |
+| `min_words` | `1` | 至少一个 ASR 词才提交打断；保留 "cat" / "yes" 单词插话 |
+| `false_interruption_timeout` | `2.0` s | 打断后多久无提交判定为误触发并恢复原回复 |
+| `resume_false_interruption` | `True` | 电视/噪声未形成轮次时自动续播 |
+| `aec_warmup_duration` | `0.0` | 关闭框架默认 3 s 预热（否则每轮开头都打断不了） |
+| `interruption.mode` | `"vad"` | 本地确定性判定，不依赖云端自适应检测凭证 |
+
+行为约定：VAD 刚听到声音时**不会**立刻调用 `profile.on_barge_in()`；只有该轮真正
+提交（`on_user_turn_completed`）才上报。误触发被框架恢复（
+`agent_false_interruption.resumed=True`）时不会上报，因此背景电视声不会误触发 Profile。
+若孩子仍难以插话，优先放宽 `min_duration`（如 `0.15`）或缩短
+`false_interruption_timeout`，而不是提高 `min_words`。
+
+**逐轮 TTFT 日志**由 `src/ccmamaenglish/gateway/metrics.py` 的
+`TurnLatencyCollector` 输出，每轮一条 `turn latency`，字段（毫秒）：
+
+- `ttft_ms`：assistant `e2e_latency`，即"孩子说完 → 首个 agent 音频包"，也就是票 03 的
+  TTFT（首个音频包），< 800 ms 目标按它计算。
+- `first_response_ms`：assistant `llm_node_ttft`，LLM 首 token 延迟（文本侧首响）。
+- 归因字段：`transcription_delay_ms` / `end_of_turn_delay_ms` /
+  `on_user_turn_completed_delay_ms` / `llm_ttfs_ms` / `tts_ttfb_ms` /
+  `playback_latency_ms`。缺省字段为 `None`；若首包前就被打断，本轮无 `e2e_latency`，
+  不会产生样本。
+
+每满 20 轮（`DEFAULT_WINDOW_TURNS`）输出一条
+`ttft distribution (last 20 turns)`，含 `turns` / `min_ms` / `p50_ms` / `p90_ms` /
+`max_ms` / `target_ms` / `hit_rate`（严格 `< 800 ms` 的占比）/
+`interrupted_turns`。窗口是滚动的：第 40、60… 轮会再输出最近 20 轮的分布。
+读日志时先看 `p50`/`p90` 是否达标，再用归因字段定位是 ASR（`transcription_delay_ms`）、
+端点判定（`end_of_turn_delay_ms`）、LLM（`llm_node_ttft`）还是 TTS
+（`tts_ttfb_ms`）拖慢了首包。
+
 ## 测试
 
 ```bash
