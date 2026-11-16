@@ -29,8 +29,10 @@ def test_gateway_sources_never_name_a_concrete_profile() -> None:
     assert sources, "expected gateway source files"
     forbidden = (
         "StubProfile",
+        "EchoProfile",
         "ChildEnglishProfile",
         "profiles.stub",
+        "profiles.echo",
         "profiles.child_english",
     )
     for path, source in sources.items():

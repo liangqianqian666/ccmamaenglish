@@ -65,9 +65,19 @@ class FakeGatewayEventSource:
         self.instructions.append(instruction)
         return instruction
 
-    def silence(self, duration: float) -> None:
-        self.profile.on_silence(duration)
-        self.events.append(GatewayEvent(EventName.SILENCE, duration=duration))
+    def silence(self, duration: float) -> TurnInstruction | None:
+        """Replay one observed silence and return any proactive instruction."""
+        instruction = self.profile.on_silence(duration)
+        self.events.append(
+            GatewayEvent(
+                EventName.SILENCE,
+                duration=duration,
+                instruction=instruction,
+            )
+        )
+        if instruction is not None:
+            self.instructions.append(instruction)
+        return instruction
 
     def barge_in(self) -> None:
         self.profile.on_barge_in()
