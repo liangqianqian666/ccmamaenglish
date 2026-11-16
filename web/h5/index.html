@@ -119,7 +119,8 @@
     room = new Room({
       adaptiveStream: false,
       dynacast: false,
-      stopMicTrackOnMute: true,
+      // 2.24.1: this lives in publishDefaults (not audioCaptureDefaults).
+      publishDefaults: { stopMicTrackOnMute: true },
       audioCaptureDefaults: {
         echoCancellation: true,
         noiseSuppression: true,

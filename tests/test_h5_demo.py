@@ -115,7 +115,7 @@ def test_page_wires_start_pause_and_mic_semantics() -> None:
         "room.startAudio()",
         "setMicrophoneEnabled(true)",
         "setMicrophoneEnabled(false)",
-        "stopMicTrackOnMute: true",
+        "publishDefaults: { stopMicTrackOnMute: true }",
         "disconnect(true)",
         "fetch('/token'",
     ):
