@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from importlib import resources
 from pathlib import Path
 from typing import Any
@@ -84,7 +85,9 @@ def test_event_notifications_do_not_change_the_instruction(
     profile.on_barge_in()
     profile.on_session_end()
 
-    assert profile.on_turn_end() == first
+    # ``on_session_start`` carries the proactive greeting; a regular turn does
+    # not. Every level/prompt/voice field must still be untouched.
+    assert profile.on_turn_end() == replace(first, proactive_text="")
 
 
 @pytest.mark.parametrize("level", [1, 2, 3, 4, 5])

@@ -6,12 +6,15 @@ deterministic and lets the fake event source test harness run without audio or
 network access.
 
 Lifecycle events that produce a new instruction (``on_session_start`` and
-``on_turn_end``) return a :class:`TurnInstruction`. The remaining events are
-notifications and return ``None``.
+``on_turn_end``) return a :class:`TurnInstruction`. ``on_silence`` may also
+return one: a returned instruction means proactive speech the gateway should
+say without waiting for a child turn (a scaffold prompt, a re-prompt, or a
+goodbye). The remaining events are notifications and return ``None``.
 """
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 from enum import Enum
 from typing import Literal, Protocol, runtime_checkable
@@ -89,7 +92,13 @@ class TurnInstruction:
     """Everything the gateway needs to act on one turn.
 
     The gateway applies ``system_prompt`` to the LiveKit agent and routes
-    synthesis through the TTS engine selected by ``voice``.
+    synthesis through the TTS engine selected by ``voice``. ``proactive_text``
+    is fixed text to say immediately, without waiting for a child turn; it is
+    empty for ordinary turns. ``end_session`` means the proactive text is a
+    goodbye and the gateway should close the session after saying it.
+
+    Both fields default to the previous no-op behavior, so every existing
+    construction and equality check keeps working unchanged.
     """
 
     system_prompt: str
@@ -97,6 +106,76 @@ class TurnInstruction:
     level: int
     mode: Mode
     topic_hint: str = ""
+    proactive_text: str = ""
+    end_session: bool = False
+
+
+DEFAULT_SCAFFOLD_SILENCE_SECONDS = 2.5
+DEFAULT_AWAY_SILENCE_SECONDS = 30.0
+
+SCAFFOLD_SILENCE_SECONDS_ENV = "CC_SCAFFOLD_SILENCE_SECONDS"
+AWAY_SILENCE_SECONDS_ENV = "CC_AWAY_SILENCE_SECONDS"
+
+
+@dataclass(frozen=True)
+class SessionLifecycleConfig:
+    """Thresholds shared by the profile and the gateway's silence scheduler.
+
+    A thinking pause at ``scaffold_silence_seconds`` gets a gentle scaffold
+    prompt; ``away_silence_seconds`` marks a child who probably walked away.
+    The gateway starts timers at these two thresholds, so the config lives on
+    the seam instead of inside a concrete profile.
+    """
+
+    scaffold_silence_seconds: float = DEFAULT_SCAFFOLD_SILENCE_SECONDS
+    away_silence_seconds: float = DEFAULT_AWAY_SILENCE_SECONDS
+
+    def __post_init__(self) -> None:
+        _require_positive_number(
+            self.scaffold_silence_seconds, "scaffold_silence_seconds"
+        )
+        _require_positive_number(
+            self.away_silence_seconds, "away_silence_seconds"
+        )
+        # A thinking pause can never be classified as "away"; keeping the
+        # thresholds ordered makes the lifecycle state machine unambiguous.
+        if self.away_silence_seconds <= self.scaffold_silence_seconds:
+            raise ValueError(
+                "away_silence_seconds must be greater than "
+                "scaffold_silence_seconds"
+            )
+
+    @classmethod
+    def from_env(cls) -> SessionLifecycleConfig:
+        """Build a config from defaults plus the ``CC_*`` environment overrides."""
+        return cls(
+            scaffold_silence_seconds=_env_positive_float(
+                SCAFFOLD_SILENCE_SECONDS_ENV, DEFAULT_SCAFFOLD_SILENCE_SECONDS
+            ),
+            away_silence_seconds=_env_positive_float(
+                AWAY_SILENCE_SECONDS_ENV, DEFAULT_AWAY_SILENCE_SECONDS
+            ),
+        )
+
+
+def _require_positive_number(value: object, field: str) -> None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise TypeError(f"{field} must be a number")
+    if value <= 0:
+        raise ValueError(f"{field} must be a positive number")
+
+
+def _env_positive_float(name: str, default: float) -> float:
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        value = float(raw)
+    except ValueError:
+        raise ValueError(f"{name} must be a number, got {raw!r}") from None
+    if value <= 0:
+        raise ValueError(f"{name} must be a positive number, got {raw!r}") from None
+    return value
 
 
 @dataclass(frozen=True)
@@ -125,8 +204,14 @@ class AgentProfile(Protocol):
         """A child utterance was finalized."""
         ...
 
-    def on_silence(self, duration: float) -> None:
-        """The child has been silent for ``duration`` seconds."""
+    def on_silence(self, duration: float) -> TurnInstruction | None:
+        """The child has been silent for ``duration`` seconds.
+
+        Return a :class:`TurnInstruction` when the profile wants the gateway to
+        speak ``proactive_text`` without a child turn (a scaffold prompt, a
+        re-prompt, or a goodbye with ``end_session=True``). Return ``None`` for
+        a silence that should only be observed, not acted on.
+        """
         ...
 
     def on_barge_in(self) -> None:

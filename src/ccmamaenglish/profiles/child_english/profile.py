@@ -10,16 +10,24 @@ never import each other's internals.
 Topics and difficulty stay orthogonal: only ``topic_engine`` decides the hint,
 and only ``constraint_cards`` / ``voice_config`` decide the level layer. Ticket
 09 extends this same unchanged ``AgentProfile`` seam with the scaffolding
-ladder, reusing :meth:`ChildEnglishProfile.reprompt`.
+ladder, reusing :meth:`ChildEnglishProfile.reprompt`. Ticket 10 adds the
+session lifecycle: a proactive opening greeting, a thinking-pause scaffold, and
+a long-silence re-prompt followed by a gentle goodbye, all through the optional
+``TurnInstruction`` returned by ``on_silence``.
 """
 
 from __future__ import annotations
 
 import os
+import re
+import time
+from collections.abc import Callable
+from dataclasses import replace
 
 from ..base import (
     ConstraintCard,
     Mode,
+    SessionLifecycleConfig,
     TurnInstruction,
     Utterance,
     validate_level,
@@ -45,6 +53,41 @@ from .voice_config import DEFAULT_VOICE_CONFIG, VoiceConfig
 DEFAULT_AGE = 5
 AGE_ENV = "CC_CHILD_AGE"
 LEVEL_OVERRIDE_ENV = "CC_INITIAL_LEVEL_OVERRIDE"
+
+_WORD_RE = re.compile(r"[A-Za-z]+")
+
+# Fixed, deterministic texts. Every line stays inside the level's
+# ``max_sentence_length`` (including the topic words) so proactive speech obeys
+# the same simple-English budget as an LLM reply. ``{key}`` is one activity word
+# and ``{topic}`` is the full cold-start topic.
+_GREETING_TEMPLATES: dict[int, str] = {
+    1: "Hi! {Key}!",
+    2: "Hi! Let's do {key}.",
+    3: "Hi! Let's talk about {topic}.",
+    4: "Hello! Let's talk about {topic} today.",
+    5: "Hi there! Let's talk about {topic} today. What do you like?",
+}
+_SCAFFOLD_TEXTS: dict[int, str] = {
+    1: "Take time. Try again.",
+    2: "Take your time. Try again.",
+    3: "Take your time. Can you try it?",
+    4: "Take your time. Can you try again?",
+    5: "Take your time. Can you tell me more?",
+}
+_REPROMPT_TEMPLATES: dict[int, str] = {
+    1: "New game! {Key}?",
+    2: "New game! Let's play {key}.",
+    3: "Let's try something new. {topic}?",
+    4: "Let's try something new. Tell me about {topic}.",
+    5: "Let's try something new. Tell me about {topic} now.",
+}
+_GOODBYE_TEXTS: dict[int, str] = {
+    1: "Bye bye! Good job!",
+    2: "Bye bye! You did great.",
+    3: "Bye bye! You did a great job.",
+    4: "Bye bye! You did a great job today.",
+    5: "Goodbye! You did a great job today. See you soon.",
+}
 
 
 def _env_int(name: str) -> int | None:
@@ -90,6 +133,8 @@ class ChildEnglishProfile:
         activity_pool: ActivityPool | None = None,
         voice_config: VoiceConfig = DEFAULT_VOICE_CONFIG,
         signal_config: SignalConfig | None = None,
+        lifecycle_config: SessionLifecycleConfig | None = None,
+        clock: Callable[[], float] | None = None,
         mode: Mode = "immersion",
         topic_hint: str = "",
     ) -> None:
@@ -105,10 +150,19 @@ class ChildEnglishProfile:
             config=signal_config, initial_level=initial_level
         )
         self._voice_config = voice_config
+        self._lifecycle = lifecycle_config or SessionLifecycleConfig.from_env()
+        self._clock = clock or time.time
         self._mode = mode
         self._topics = TopicEngine(pool=activity_pool, initial_topic=topic_hint)
         self._ladder = ScaffoldingLadder()
         self._pending: Intervention = NO_INTERVENTION
+        self._session_started_at: float | None = None
+        self._session_ended_at: float | None = None
+        self._session_ended = False
+        # Set after the first away-threshold silence has re-prompted the child.
+        # Any finalized child utterance clears it, so a re-engaged child can
+        # never be sent the goodbye that follows an unanswered re-prompt.
+        self._away_reprompted = False
 
     @property
     def age(self) -> int:
@@ -155,20 +209,74 @@ class ChildEnglishProfile:
         """How many scaffolding interventions fired (ticket 11 reads this)."""
         return self._ladder.scaffold_count
 
+    @property
+    def session_started_at(self) -> float | None:
+        """Injected-clock time of ``on_session_start`` (ticket 11 reads this)."""
+        return self._session_started_at
+
+    @property
+    def session_ended_at(self) -> float | None:
+        """Injected-clock time of the first ``on_session_end`` (ticket 11)."""
+        return self._session_ended_at
+
+    @property
+    def session_ended(self) -> bool:
+        """True once ``on_session_end`` has been observed (ticket 11 reads this)."""
+        return self._session_ended
+
     def on_session_start(self) -> TurnInstruction:
+        """Start the session with a proactive greeting that seeds an activity."""
+        if self._session_started_at is None:
+            self._session_started_at = self._clock()
         self._topics.cold_start()
-        return self._instruction()
+        instruction = self._instruction()
+        return replace(
+            instruction,
+            proactive_text=self._greeting_text(instruction.topic_hint),
+        )
 
     def on_utterance(self, utterance: Utterance) -> None:
         """Follow the child's topic, then classify and auto-upgrade the turn."""
+        # The child is back: an unanswered re-prompt is no longer "unanswered",
+        # so the next away silence starts the re-prompt cycle from the top.
+        self._away_reprompted = False
         self._topics.on_utterance(utterance.transcript)
         signal = self._signals.on_utterance(utterance)
         self._record_signal(signal)
 
-    def on_silence(self, duration: float) -> None:
-        """Classify one observed silence, including response-latency gaps."""
+    def on_silence(self, duration: float) -> TurnInstruction | None:
+        """Classify silence and return proactive speech when it calls for it.
+
+        Below the scaffold threshold the silence is only observed. A thinking
+        pause returns a gentle scaffold prompt without touching the level. An
+        away-threshold silence returns one re-prompt; a second unanswered away
+        silence returns a goodbye with ``end_session=True``. Any finalized
+        child utterance resets the away/re-prompt state in ``on_utterance``.
+        """
         signal = self._signals.on_silence(duration)
         self._record_signal(signal)
+        if self._session_ended:
+            return None
+
+        if duration >= self._lifecycle.away_silence_seconds:
+            if self._away_reprompted:
+                return replace(
+                    self._instruction(),
+                    proactive_text=self._goodbye_text(),
+                    end_session=True,
+                )
+            self._away_reprompted = True
+            return replace(
+                self.reprompt(),
+                proactive_text=self._reprompt_text(),
+            )
+
+        if duration >= self._lifecycle.scaffold_silence_seconds:
+            return replace(
+                self._instruction(),
+                proactive_text=self._scaffold_text(),
+            )
+        return None
 
     def on_barge_in(self) -> None:
         """Barge-in policy lands with the scaffolding ladder (ticket 09)."""
@@ -190,11 +298,32 @@ class ChildEnglishProfile:
         return self._instruction(NO_INTERVENTION)
 
     def on_session_end(self) -> None:
-        """Session reporting lands in ticket 11."""
+        """Record the end time; safe to call more than once.
+
+        The gateway may observe ending from the session ``close`` event and
+        again from the job-shutdown callback, so the first call wins and later
+        calls are no-ops.
+        """
+        if self._session_ended:
+            return
+        self._session_ended = True
+        self._session_ended_at = self._clock()
 
     def get_constraint_card(self, level: int) -> ConstraintCard:
         """Return the static card for level 1-5, like StubProfile does."""
         return self._book.card(level)
+
+    def _greeting_text(self, topic: str) -> str:
+        return _render(_GREETING_TEMPLATES[self.level], topic)
+
+    def _scaffold_text(self) -> str:
+        return _SCAFFOLD_TEXTS[self.level]
+
+    def _reprompt_text(self) -> str:
+        return _render(_REPROMPT_TEMPLATES[self.level], self._topics.topic)
+
+    def _goodbye_text(self) -> str:
+        return _GOODBYE_TEXTS[self.level]
 
     def _record_signal(self, signal: TurnSignal) -> None:
         """Feed one classified signal to the ladder for the next instruction.
@@ -229,3 +358,18 @@ class ChildEnglishProfile:
             mode=mode,
             topic_hint=self._topics.topic,
         )
+
+
+def _topic_key(topic: str) -> str:
+    """Return one short activity word for tight sentence budgets."""
+    match = _WORD_RE.search(topic)
+    return match.group(0).casefold() if match else topic.strip()
+
+
+def _render(template: str, topic: str) -> str:
+    key = _topic_key(topic)
+    return template.format(
+        key=key,
+        Key=key[:1].upper() + key[1:],
+        topic=topic.strip(),
+    )

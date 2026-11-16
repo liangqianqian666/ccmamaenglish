@@ -12,9 +12,10 @@ Run it with the LiveKit CLI::
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
-from collections.abc import AsyncIterable, AsyncIterator, Callable
+from collections.abc import AsyncIterable, AsyncIterator, Awaitable, Callable
 
 import aiohttp
 from livekit import rtc
@@ -25,6 +26,7 @@ from livekit.agents import (
     ModelSettings,
     WorkerOptions,
     cli,
+    get_job_context,
     llm,
 )
 from livekit.agents import stt as agents_stt
@@ -43,7 +45,13 @@ from ..config import (
     new_http_session,
     require_env,
 )
-from ..profiles.base import AgentProfile, TurnInstruction, Utterance, Voice
+from ..profiles.base import (
+    AgentProfile,
+    SessionLifecycleConfig,
+    TurnInstruction,
+    Utterance,
+    Voice,
+)
 from ..profiles.loader import load_profile
 from .constraints import (
     ConstraintGuard,
@@ -120,6 +128,11 @@ class SilenceTracker:
     @property
     def speech_ended_at(self) -> float | None:
         return self._speech_ended_at
+
+    @property
+    def is_speaking(self) -> bool:
+        """True between a speech onset and the matching speech stop."""
+        return self._speech_started_at is not None and self._speech_ended_at is None
 
     def speech_started(self, at: float) -> float | None:
         """Record a speech onset.
@@ -229,6 +242,10 @@ class GatewayAgent(Agent):
         engine_cache: TtsEngineCache,
         agent_is_speaking: Callable[[], bool] | None = None,
         rewriter: SentenceRewriter | None = None,
+        speaker: Callable[[str], Awaitable[None]] | None = None,
+        request_session_end: Callable[[], Awaitable[None]] | None = None,
+        session_lifecycle: SessionLifecycleConfig | None = None,
+        sleep: Callable[[float], Awaitable[None]] | None = None,
     ) -> None:
         super().__init__(
             instructions=instruction.system_prompt,
@@ -246,6 +263,22 @@ class GatewayAgent(Agent):
         # ``on_barge_in`` is only emitted once that turn is committed, so noise
         # that is resumed as a false interruption never reaches the profile.
         self._barge_in_pending = False
+        # Proactive speech and session ending are injected so tests can observe
+        # them without a LiveKit session. Both default to real session calls.
+        self._speaker = speaker or self._session_say
+        self._request_session_end = (
+            request_session_end or self._end_session_and_job
+        )
+        self._session_ending = False
+        self._profile_ended = False
+        # Silence scheduler. The gateway owns turn timing, so it starts the two
+        # checkpoints; the profile still decides what (if anything) to say.
+        self._lifecycle = session_lifecycle or SessionLifecycleConfig.from_env()
+        self._sleep = sleep or asyncio.sleep
+        self._scaffold_task: asyncio.Task[None] | None = None
+        self._away_task: asyncio.Task[None] | None = None
+        self._silence_epoch = 0
+        self._turns_completed = 0
 
     def _session_agent_is_speaking(self) -> bool:
         return self.session.agent_state == "speaking"
@@ -253,6 +286,11 @@ class GatewayAgent(Agent):
     @property
     def current_instruction(self) -> TurnInstruction:
         return self._instruction
+
+    async def on_enter(self) -> None:
+        """Speak the profile's opening greeting after the session starts."""
+        if self._instruction.proactive_text:
+            await self._speaker(self._instruction.proactive_text)
 
     async def on_user_turn_completed(
         self, turn_ctx: llm.ChatContext, new_message: llm.ChatMessage
@@ -285,12 +323,23 @@ class GatewayAgent(Agent):
                 )
             )
         await self.apply_instruction(self._profile.on_turn_end())
+        self._turns_completed += 1
+        # Measure the child's next silence from the completed turn. This also
+        # replaces any window started at VAD speech stop for the same turn.
+        self._start_silence_watch()
 
     def on_user_state_changed(self, event: UserStateChangedEvent) -> None:
         """Translate LiveKit user-state transitions into seam events."""
         if event.new_state == "speaking" and event.old_state != "speaking":
+            # Cancel the pending checkpoints before reporting the resumed gap,
+            # so a re-engaging child never receives a goodbye from a stale
+            # timer. The gap is still reported for signal classification.
+            self._cancel_silence_watch()
             gap = self._silence.speech_started(event.created_at)
             if gap is not None:
+                # Classification only: the child is already re-engaging, so a
+                # proactive/end instruction derived from this gap is never
+                # acted on. Ending here would hang up on a child who just spoke.
                 self._profile.on_silence(gap)
             if self._agent_is_speaking():
                 # Candidate only: the profile hears about it once the turn
@@ -298,9 +347,18 @@ class GatewayAgent(Agent):
                 self._barge_in_pending = True
         elif event.old_state == "speaking" and event.new_state != "speaking":
             self._silence.speech_stopped(event.created_at)
+            if self._turns_completed:
+                self._start_silence_watch()
 
         if event.new_state == "away":
-            self._profile.on_silence(self._silence.away(event.created_at))
+            # Classification only: the timer scheduler is authoritative for
+            # proactive speech, so a framework away event cannot double-fire.
+            # Away-threshold durations are skipped entirely: reporting them
+            # here could race the timer and flip the profile's re-prompt state
+            # before the timer itself reports the away window.
+            duration = self._silence.away(event.created_at)
+            if duration < self._lifecycle.away_silence_seconds:
+                self._profile.on_silence(duration)
 
     def on_agent_false_interruption(
         self, event: AgentFalseInterruptionEvent
@@ -313,6 +371,119 @@ class GatewayAgent(Agent):
         """
         if event.resumed:
             self._barge_in_pending = False
+
+    def _start_silence_watch(self) -> None:
+        """Start the scaffold and away checkpoints for one silence episode.
+
+        A no-op without a running event loop (plain synchronous unit tests);
+        in production the checks run as cancellable background tasks.
+        """
+        if self._session_ending:
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        self._cancel_silence_watch()
+        epoch = self._silence_epoch
+        self._scaffold_task = loop.create_task(self._scaffold_watch(epoch))
+        self._away_task = loop.create_task(self._away_watch(epoch))
+
+    def _cancel_silence_watch(self) -> None:
+        """Cancel every pending checkpoint and invalidate in-flight ones."""
+        self._silence_epoch += 1
+        scaffold, away = self._scaffold_task, self._away_task
+        self._scaffold_task = None
+        self._away_task = None
+        for task in (scaffold, away):
+            if task is not None and not task.done():
+                task.cancel()
+
+    def _silence_is_current(self, epoch: int) -> bool:
+        """True when this episode is still unanswered and no one is speaking."""
+        return (
+            epoch == self._silence_epoch
+            and not self._session_ending
+            and not self._silence.is_speaking
+        )
+
+    async def _scaffold_watch(self, epoch: int) -> None:
+        """At the scaffold threshold, offer a gentle prompt (never an end)."""
+        try:
+            await self._sleep(self._lifecycle.scaffold_silence_seconds)
+            if not self._silence_is_current(epoch) or self._agent_is_speaking():
+                return
+            await self._speak_silence(self._lifecycle.scaffold_silence_seconds)
+        except asyncio.CancelledError:
+            return
+
+    async def _away_watch(self, epoch: int) -> None:
+        """At the away threshold, re-prompt once, then arm the goodbye window."""
+        try:
+            await self._sleep(self._lifecycle.away_silence_seconds)
+            if not self._silence_is_current(epoch):
+                return
+            # The scaffold checkpoint is long past; drop a stalled duplicate.
+            self._cancel_scaffold_task()
+            await self._speak_silence(self._lifecycle.away_silence_seconds)
+            if not self._silence_is_current(epoch):
+                return
+            # Re-prompt spoken. Give the child one more full away window; a
+            # speech onset cancels this task before it can say goodbye.
+            await self._sleep(self._lifecycle.away_silence_seconds)
+            if not self._silence_is_current(epoch):
+                return
+            await self._speak_silence(self._lifecycle.away_silence_seconds)
+        except asyncio.CancelledError:
+            return
+
+    def _cancel_scaffold_task(self) -> None:
+        task = self._scaffold_task
+        self._scaffold_task = None
+        if task is not None and not task.done():
+            task.cancel()
+
+    async def _speak_silence(self, duration: float) -> None:
+        """Ask the profile, then apply and speak any proactive instruction."""
+        instruction = self._profile.on_silence(duration)
+        if instruction is not None:
+            await self._apply_and_react(instruction)
+
+    async def _apply_and_react(self, instruction: TurnInstruction) -> None:
+        """Apply an instruction first, then speak and optionally end."""
+        if self._session_ending:
+            return
+        await self.apply_instruction(instruction)
+        if instruction.proactive_text:
+            await self._speaker(instruction.proactive_text)
+        if instruction.end_session:
+            self._session_ending = True
+            self.end_profile_session()
+            await self._request_session_end()
+
+    def end_profile_session(self) -> None:
+        """Notify the profile exactly once, whoever observes the session end."""
+        if self._profile_ended:
+            return
+        self._profile_ended = True
+        self._profile.on_session_end()
+
+    async def _session_say(self, text: str) -> None:
+        """Default speaker: wait for the fixed text to play out."""
+        handle = self.session.say(text, allow_interruptions=True)
+        await handle
+
+    async def _end_session_and_job(self) -> None:
+        """Default ending: close the session, then end the LiveKit job.
+
+        ``AgentSession.shutdown`` alone leaves the job/room alive, so the job
+        context must be shut down too (see ``ARCHITECTURE.md`` and the
+        installed LiveKit API notes).
+        """
+        self.session.shutdown(drain=True)
+        ctx = get_job_context(required=False)
+        if ctx is not None:
+            ctx.shutdown(reason="session_complete")
 
     async def apply_instruction(self, instruction: TurnInstruction) -> None:
         """Apply prompt and voice for upcoming replies without restarting."""
@@ -426,7 +597,10 @@ async def entrypoint(ctx: JobContext) -> None:
 
         async def on_shutdown() -> None:
             try:
-                profile.on_session_end()
+                # The agent may already have ended the profile after a goodbye;
+                # this guarded call keeps the two shutdown paths from firing it
+                # twice.
+                agent.end_profile_session()
             finally:
                 await resources.close_resources()
 
