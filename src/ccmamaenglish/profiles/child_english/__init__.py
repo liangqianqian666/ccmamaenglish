@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
+from ..base import SessionLifecycleConfig
 from .profile import ChildEnglishProfile
-from .session_lifecycle import SessionLifecycleConfig
 
 __all__ = ["ChildEnglishProfile", "SessionLifecycleConfig"]

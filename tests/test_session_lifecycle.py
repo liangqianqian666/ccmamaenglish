@@ -12,14 +12,12 @@ import pytest
 
 from ccmamaenglish.profiles.base import (
     AgentProfile,
+    SessionLifecycleConfig,
     TurnInstruction,
     Utterance,
     Voice,
 )
 from ccmamaenglish.profiles.child_english import ChildEnglishProfile
-from ccmamaenglish.profiles.child_english.session_lifecycle import (
-    SessionLifecycleConfig,
-)
 from ccmamaenglish.profiles.stub import StubProfile
 
 _ENV_VARS = (

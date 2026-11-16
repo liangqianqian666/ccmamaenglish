@@ -27,6 +27,7 @@ from dataclasses import replace
 from ..base import (
     ConstraintCard,
     Mode,
+    SessionLifecycleConfig,
     TurnInstruction,
     Utterance,
     validate_level,
@@ -46,7 +47,6 @@ from .signal_classifier import (
     TurnRecord,
     TurnSignal,
 )
-from .session_lifecycle import SessionLifecycleConfig
 from .topic_engine import ActivityPool, TopicEngine
 from .voice_config import DEFAULT_VOICE_CONFIG, VoiceConfig
 
