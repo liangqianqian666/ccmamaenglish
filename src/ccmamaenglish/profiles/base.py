@@ -30,6 +30,14 @@ from .._util import env_positive_float, require_positive_number
 
 Mode = Literal["immersion", "scaffolding"]
 
+#: How strictly the gateway must enforce the level's constraint card.
+#: ``off`` speaks the LLM reply as written (still sentence-deduplicated).
+#: ``soft`` does the same but records validity for observability.
+#: ``strict`` is the legacy rewrite/fallback path; the child profile now uses
+#: prompts to shape the level so a warm reply is never replaced by a canned
+#: pattern sentence.
+GuardMode = Literal["off", "soft", "strict"]
+
 
 class EventName(str, Enum):
     """The six gateway -> profile event names.
@@ -105,9 +113,12 @@ class TurnInstruction:
     is fixed text to say immediately, without waiting for a child turn; it is
     empty for ordinary turns. ``end_session`` means the proactive text is a
     goodbye and the gateway should close the session after saying it.
+    ``guard_mode`` tells the gateway how to treat the reply: ``off`` speaks it
+    as written, ``soft`` also records validity without rewriting, and
+    ``strict`` keeps the legacy rewrite/fallback path.
 
-    Both fields default to the previous no-op behavior, so every existing
-    construction and equality check keeps working unchanged.
+    The optional fields default to the previous no-op behavior, so every
+    existing construction and equality check keeps working unchanged.
     """
 
     system_prompt: str
@@ -117,6 +128,7 @@ class TurnInstruction:
     topic_hint: str = ""
     proactive_text: str = ""
     end_session: bool = False
+    guard_mode: GuardMode = "strict"
 
 
 DEFAULT_SCAFFOLD_SILENCE_SECONDS = 2.5
@@ -179,6 +191,11 @@ class ConstraintCard:
     vocabulary: tuple[str, ...]
     max_sentence_length: int
     speed: float
+    #: Curated, natural sentences the gateway may speak when a rewrite fails.
+    #: The gateway validates each line against this card before speaking it, so
+    #: a bad edit is filtered out instead of reaching TTS. Cards without usable
+    #: lines fall back to the deterministic mechanical template.
+    fallback_utterances: tuple[str, ...] = ()
 
 
 @runtime_checkable

@@ -23,6 +23,7 @@ from ccmamaenglish.profiles.child_english.constraint_cards import (
     DATA_PACKAGE,
     load_constraint_book,
 )
+from ccmamaenglish.profiles.child_english.signal_classifier import SignalConfig
 from ccmamaenglish.profiles.child_english.voice_config import (
     DEFAULT_VOICE_CONFIG,
     DEFAULT_VOICE_ID,
@@ -32,6 +33,16 @@ from ccmamaenglish.profiles.child_english.voice_config import (
 def _clear_level_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("CC_CHILD_AGE", raising=False)
     monkeypatch.delenv("CC_INITIAL_LEVEL_OVERRIDE", raising=False)
+
+
+def _advance_to_conversation(profile: ChildEnglishProfile) -> str:
+    """Drive three child turns and return the first conversation-stage prompt."""
+    profile.on_session_start()
+    for index in range(3):
+        profile.on_utterance(
+            Utterance("I like it.", confidence=0.9, start=1.0 + index * 2, end=2.0 + index * 2)
+        )
+    return profile.on_turn_end().system_prompt
 
 
 def test_default_profile_is_an_agent_profile_at_age_five_level_two(
@@ -45,11 +56,13 @@ def test_default_profile_is_an_agent_profile_at_age_five_level_two(
     instruction = profile.on_session_start()
     assert instruction.level == 2
     assert instruction.mode == "immersion"
+    assert instruction.guard_mode == "off"
     assert "Level 2" in instruction.system_prompt
-    assert "I see a [n]." in instruction.system_prompt
-    assert "cat" in instruction.system_prompt
-    assert "a short phrase" in instruction.system_prompt
-    assert "0.7-0.8x" in instruction.system_prompt
+    assert "warm-up" in instruction.system_prompt
+    assert "hello" in instruction.system_prompt.casefold()
+    assert "at most 6 words" in instruction.system_prompt
+    # The opening is rapport, not a drilled lesson.
+    assert "I see a [n]." not in instruction.system_prompt
 
 
 def test_turn_end_keeps_the_current_level_until_later_tickets_land(
@@ -72,6 +85,87 @@ def test_turn_end_keeps_the_current_level_until_later_tickets_land(
     assert second.voice == first.voice
     assert second.mode == first.mode
     assert isinstance(second, TurnInstruction)
+
+
+def test_conversation_moves_from_warmup_to_child_led_conversation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _clear_level_env(monkeypatch)
+    profile = ChildEnglishProfile(
+        initial_level_override=5,
+        signal_config=SignalConfig(consecutive_fluent_for_upgrade=99),
+    )
+
+    start = profile.on_session_start()
+    assert start.guard_mode == "off"
+    assert "warm-up" in start.system_prompt
+    assert "I went to [place] yesterday." not in start.system_prompt
+
+    profile.on_utterance(Utterance("Hello", 0.9, 1.0, 2.0))
+    warm = profile.on_turn_end()
+    assert warm.guard_mode == "off"
+    assert "warm-up" in warm.system_prompt
+
+    profile.on_utterance(Utterance("I like it.", 0.9, 3.0, 4.0))
+    second = profile.on_turn_end()
+    assert second.guard_mode == "off"
+    assert "warm-up" in second.system_prompt
+
+    profile.on_utterance(Utterance("I played.", 0.9, 5.0, 6.0))
+    conversation = profile.on_turn_end()
+    # Prompts, not rewrites, shape the language: Level is a ceiling and the
+    # child keeps the lead.
+    assert conversation.guard_mode == "off"
+    assert "Follow the child's lead" in conversation.system_prompt
+    assert "Speak at or below Level 5" in conversation.system_prompt
+    assert "at most 20 words" in conversation.system_prompt
+    assert "I went to [place] yesterday." not in conversation.system_prompt
+
+
+@pytest.mark.parametrize("greeting", ["Hello!", "Hi, I'm Tom."])
+def test_a_greeting_after_conversation_still_gets_a_warm_reply(
+    monkeypatch: pytest.MonkeyPatch, greeting: str
+) -> None:
+    _clear_level_env(monkeypatch)
+    profile = ChildEnglishProfile(
+        initial_level_override=5,
+        signal_config=SignalConfig(consecutive_fluent_for_upgrade=99),
+    )
+    profile.on_session_start()
+    for index in range(3):
+        profile.on_utterance(
+            Utterance("I like it.", 0.9, 1.0 + index * 2, 2.0 + index * 2)
+        )
+    assert profile.on_turn_end().guard_mode == "off"
+
+    profile.on_utterance(Utterance(greeting, 0.9, 9.0, 10.0))
+    turn = profile.on_turn_end()
+
+    assert turn.guard_mode == "off"
+    assert "warm-up" in turn.system_prompt
+
+
+def test_conversation_prompt_offers_seed_only_without_a_child_topic(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _clear_level_env(monkeypatch)
+    profile = ChildEnglishProfile(
+        initial_level_override=5,
+        signal_config=SignalConfig(consecutive_fluent_for_upgrade=99),
+    )
+    profile.on_session_start()
+    for index in range(3):
+        profile.on_utterance(
+            Utterance("I like it.", 0.9, 1.0 + index * 2, 2.0 + index * 2)
+        )
+    no_topic = profile.on_turn_end()
+    assert "If the child has no topic" in no_topic.system_prompt
+
+    profile.on_utterance(Utterance("I like dinosaurs.", 0.9, 9.0, 10.0))
+    with_topic = profile.on_turn_end()
+
+    assert with_topic.topic_hint == "dinosaurs"
+    assert "If the child has no topic" not in with_topic.system_prompt
 
 
 def test_event_notifications_do_not_change_the_instruction(
@@ -316,35 +410,31 @@ def test_invalid_age_is_rejected_even_when_the_level_is_pinned(
 
 
 _LEVEL_PROMPT_EXPECTATIONS: dict[int, tuple[str, ...]] = {
-    1: ("It's a [n].", "apple", "one word or a short phrase", "0.6-0.7x"),
-    2: ("I see a [n].", "bird", "a short phrase", "0.7-0.8x"),
-    3: ("Where is the [n]?", "under", "a short complete sentence", "0.8x"),
-    4: (
-        "I like [n] because ...",
-        "morning",
-        "a complete sentence with one detail",
-        "0.9x",
-    ),
-    5: (
-        "I went to [place] yesterday.",
-        "yesterday",
-        "two or three connected sentences",
-        "1.0x",
-    ),
+    1: ("Level 1", "at most 4 words", "0.6-0.7x"),
+    2: ("Level 2", "at most 6 words", "0.7-0.8x"),
+    3: ("Level 3", "at most 10 words", "0.8x"),
+    4: ("Level 4", "at most 14 words", "0.9x"),
+    5: ("Level 5", "at most 20 words", "1.0x"),
 }
 
 
 @pytest.mark.parametrize("level", [1, 2, 3, 4, 5])
-def test_every_level_prompt_has_patterns_vocabulary_response_and_speed(
+def test_every_level_prompt_has_ceiling_and_follow_child_guidance(
     monkeypatch: pytest.MonkeyPatch, level: int
 ) -> None:
     _clear_level_env(monkeypatch)
-    prompt = ChildEnglishProfile(
-        initial_level_override=level
-    ).on_session_start().system_prompt
+    profile = ChildEnglishProfile(
+        initial_level_override=level,
+        signal_config=SignalConfig(consecutive_fluent_for_upgrade=99),
+    )
+    prompt = _advance_to_conversation(profile)
 
+    assert "Follow the child's lead" in prompt
     for expected in _LEVEL_PROMPT_EXPECTATIONS[level]:
         assert expected in prompt
+    # Sentence patterns are offline material, never a live script.
+    assert "[n]" not in prompt
+    assert "[place]" not in prompt
 
 
 @pytest.mark.parametrize("level", [1, 2, 3, 4, 5])
@@ -364,20 +454,26 @@ def test_level_one_and_level_five_prompts_are_clearly_different(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _clear_level_env(monkeypatch)
-    low = ChildEnglishProfile(
-        initial_level_override=1
-    ).on_session_start().system_prompt
-    high = ChildEnglishProfile(
-        initial_level_override=5
-    ).on_session_start().system_prompt
+    low_profile = ChildEnglishProfile(
+        initial_level_override=1,
+        signal_config=SignalConfig(consecutive_fluent_for_upgrade=99),
+    )
+    high_profile = ChildEnglishProfile(
+        initial_level_override=5,
+        signal_config=SignalConfig(consecutive_fluent_for_upgrade=99),
+    )
+    low = _advance_to_conversation(low_profile)
+    high = _advance_to_conversation(high_profile)
 
     assert low != high
-    assert "It's a [n]." in low
-    assert "yesterday" not in low
-    assert "I went to [place] yesterday." in high
-    assert "apple" not in high
+    assert "Level 1" in low
+    assert "Level 5" in high
+    assert "at most 4 words" in low
+    assert "at most 20 words" in high
     assert "0.6-0.7x" in low
     assert "1.0x" in high
+    assert "[n]" not in low
+    assert "[place]" not in high
 
 
 def _bundled_data() -> dict[str, Any]:
@@ -403,17 +499,19 @@ def test_cards_are_data_driven_from_a_json_file(
     profile = ChildEnglishProfile(
         initial_level_override=1,
         constraint_book=load_constraint_book(path),
+        signal_config=SignalConfig(consecutive_fluent_for_upgrade=99),
     )
 
     card = profile.get_constraint_card(1)
-    prompt = profile.on_session_start().system_prompt
+    prompt = _advance_to_conversation(profile)
     assert card.sentence_patterns == ("Magic [n]!",)
     assert card.vocabulary == ("dragon", "castle")
     assert card.speed == 0.5
-    assert "Magic [n]!" in prompt
-    assert "dragon, castle" in prompt
-    assert "one magic word" in prompt
+    # The card is still data-driven; the live prompt uses its ceiling, not its
+    # sentence patterns.
+    assert "at most 4 words" in prompt
     assert "spellbinding, 0.5x" in prompt
+    assert "Magic [n]!" not in prompt
 
 
 def test_age_map_is_data_driven_from_the_json_file(

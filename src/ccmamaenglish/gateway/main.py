@@ -236,6 +236,8 @@ class GatewayAgent(Agent):
             speak=self._speak_silence,
         )
         self._turns_completed = 0
+        # Curated fallback lines rotate across turns, not only within a reply.
+        self._fallback_offset = 0
         # Conversation items feed two report signals: the assistant reply text
         # and the TTFT sample the latency collector already measures.
         self._latency = latency_collector
@@ -467,6 +469,8 @@ class GatewayAgent(Agent):
         guard = ConstraintGuard(
             self._profile.get_constraint_card(self._instruction.level),
             self._rewriter,
+            mode=self._instruction.guard_mode,
+            fallback_offset=self._fallback_offset,
         )
         return self._synthesize_guarded(text, guard, model_settings)
 
@@ -484,6 +488,9 @@ class GatewayAgent(Agent):
                 yield frame
         finally:
             guard.log_summary(level)
+            # Remember how many curated fallbacks this turn consumed so the
+            # next turn starts on a different line.
+            self._fallback_offset += guard.stats.fallbacks
 
     def _select_engine_for_turn(self) -> None:
         """Point the agent's TTS at the engine for the current instruction."""

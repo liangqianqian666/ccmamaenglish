@@ -129,7 +129,9 @@ def test_session_start_opens_with_an_activity_from_the_pool() -> None:
         ("I like cars.", "cars"),
         ("my dog", "dog"),
         ("I see a cat.", "cat"),
-        ("I want blue.", "blue"),
+        ("My dinosaur is red.", "dinosaur"),
+        ("I like red cars.", "cars"),
+        ("Let's talk about cars.", "cars"),
     ],
 )
 def test_child_introduced_topic_becomes_the_topic_hint(
@@ -145,6 +147,53 @@ def test_child_introduced_topic_becomes_the_topic_hint(
     assert turn.level == start.level
     assert turn.voice == start.voice
     assert turn.system_prompt == start.system_prompt
+
+
+def test_details_do_not_create_or_replace_a_child_topic() -> None:
+    _, source = _source()
+    start = source.session_start()
+    source.speak("Dinosaurs!", confidence=0.9, start=1.0, end=2.0)
+
+    detail_turn = source.speak(
+        "I want blue.", confidence=0.9, start=3.0, end=4.0
+    )
+    color_turn = source.speak(
+        "My dinosaur is red.", confidence=0.9, start=5.0, end=6.0
+    )
+
+    assert detail_turn.topic_hint == "dinosaurs"
+    assert color_turn.topic_hint == "dinosaurs"
+    assert color_turn.topic_hint != start.topic_hint
+
+
+@pytest.mark.parametrize("transcript", ["Two.", "One two three."])
+def test_numbers_do_not_become_the_topic(transcript: str) -> None:
+    _, source = _source(topic_hint="cars")
+    source.session_start()
+
+    turn = source.speak(transcript, confidence=0.9, start=1.0, end=2.0)
+
+    assert turn.topic_hint == "cars"
+
+
+def test_low_confidence_noise_does_not_hijack_the_topic() -> None:
+    _, source = _source(topic_hint="cars")
+    source.session_start()
+
+    turn = source.speak(
+        "Ich menich and like.", confidence=0.2, start=1.0, end=2.0
+    )
+
+    assert turn.topic_hint == "cars"
+
+
+def test_greetings_do_not_become_the_topic() -> None:
+    _, source = _source(topic_hint="cars")
+    source.session_start()
+
+    turn = source.speak("Hello! How are you?", confidence=0.9, start=1.0, end=2.0)
+
+    assert turn.topic_hint == "cars"
 
 
 def test_topics_without_english_content_words_keep_the_current_topic() -> None:
@@ -179,8 +228,11 @@ def test_switching_topics_across_turns_never_changes_the_level() -> None:
 
     assert [turn.topic_hint for turn in turns] == expected_topics
     assert all(turn.level == start.level == 3 for turn in turns)
-    assert all(turn.system_prompt == start.system_prompt for turn in turns)
     assert all(turn.voice == start.voice for turn in turns)
+    # Topic changes never touch the level; the conversation stage may still
+    # move from warm-up to conversation on schedule, and all live turns are
+    # spoken as written.
+    assert [turn.guard_mode for turn in turns] == ["off", "off", "off", "off"]
 
 
 def test_configured_topic_hint_is_kept_at_session_start() -> None:
@@ -212,14 +264,25 @@ def test_reprompt_returns_a_fresh_activity_for_tickets_09_and_10() -> None:
     assert len(set(prompts)) == len(pool.activities)
 
 
-def test_reprompt_can_replace_a_child_topic_with_a_pool_activity() -> None:
-    pool = load_activity_pool()
-    pool_topics = {activity.topic for activity in pool.activities}
+def test_reprompt_keeps_a_child_topic_and_does_not_swap_in_a_pool_theme() -> None:
     profile, source = _source()
     source.session_start()
     source.speak("dinosaurs", confidence=0.9, start=1.0, end=2.0)
 
-    instruction = profile.reprompt()
+    instruction = profile.on_silence(30.0)
 
+    assert instruction is not None
+    assert instruction.topic_hint == "dinosaurs"
+    assert "dinosaurs" in instruction.proactive_text.casefold()
+
+
+def test_reprompt_uses_a_pool_theme_only_when_no_child_topic_exists() -> None:
+    pool = load_activity_pool()
+    pool_topics = {activity.topic for activity in pool.activities}
+    profile, source = _source()
+    source.session_start()
+
+    instruction = profile.on_silence(30.0)
+
+    assert instruction is not None
     assert instruction.topic_hint in pool_topics
-    assert instruction.topic_hint != "dinosaurs"

@@ -19,7 +19,7 @@
 ### 2.1 动态难度自适应（i+1）
 
 - **Level 1–5**，**四维硬控**：词汇池、句型模板、语速、句长。
-- 句长**不逐句数字硬限**（否则 AI 会说电报腔），而是靠"**句型模板 + 词汇池**"自然约束（槽位模式），并用"**软约束 + 自纠重写**"兜底保证。
+- 句长**不逐句数字硬限**（否则 AI 会说电报腔），而是靠"**句型模板 + 词汇池**"通过 system prompt 自然引导；网关只做**软校验观测**，不强行改写孩子的对话回复（避免把温暖回复替换成课文句）。
 - **初始 Level 按年龄映射**（3→L1、4→L1/L2、5→L2、6→L2/L3），家长后台可微调。
 
 #### L1–L5 约束卡（默认）
@@ -67,6 +67,10 @@
 
 开场问候 → 循环对话 → **长静默自动温柔收尾** → 生成家长报告。
 
+- **先寒暄，后对话**：开场与前 1–2 轮是 warm-up（`guard_mode=off`）——先温暖回应 Hello / 寒暄，不背句型、不逼问过去；之后进入 conversation（`guard_mode=off`），始终跟随孩子，Level Ceiling 只由 prompt 控制。寒暄轮随时临时回到 warm-up 语气。
+- **Child Topic vs Seed Theme**：Child Topic 是孩子显式引入的粘性话题，颜色/大小/时间等细节不覆盖；Seed Theme 是活动池兜底主题，只在没有 Child Topic 或长时间沉默需要重抛时出现。有 Child Topic 时不得用 Seed Theme 覆盖。
+- **跟着孩子走**：prompt 明确要求先回应孩子刚说的内容、孩子换话题就跟随、不重复已经问过的问题；孩子说 "I don't know" 时给选项或示范，而不是重复追问。Level 不要求每轮命中句型，只作为用词/句长/语速的上限。
+- **防复读**：网关对同一回复按句去重，相同句子最多合成一次；所有 `guard_mode` 都生效。
 - **阈值分层**：卡壳静默 2–3s 触发支架；走开静默 ≥30s（且重抛话题无效）才收尾。避免把"思考"误判成"离开"。
 - **两条静默 seam**：
   - `observe_silence(时长)`：语音起始 gap / 框架 `away` 事件；只做分类、累计**真实**静默、
@@ -106,7 +110,8 @@ Silero VAD 断句 → ASR(Paraformer) → LLM(Qwen) → 校验/重写 → TTS(Co
   on_assistant_utterance(回复文本) / record_response_latency(首响毫秒)
 
 Profile → 网关（指令）：
-  { system_prompt, voice:{音色ID, 语速, 音调}, level, mode(沉浸/支架), 话题hint }
+  { system_prompt, voice:{音色ID, 语速, 音调}, level, mode(沉浸/支架), 话题hint,
+    guard_mode(off/soft/strict) }
 ```
 
 - **原则**：网关只依赖 `AgentProfile` 抽象接口，**永不 import 具体业务类**；换 Profile = 换一个实现该接口的模块 + 一份配置，网关零改动。
@@ -149,10 +154,11 @@ Profile → 网关（指令）：
    - 状态：`ChildEnglishProfile.dump_state()` / `load_state()` 可 JSON 往返并继续同一会话；报告在 `on_session_end` 后由 `build_parent_report()` 一次生成。网关仅在 `CC_REPORT_PATH` 或 `CC_REPORT_DIR` 配置时落盘，默认仅日志、不写入仓库。
 2. CosyVoice 具体音色 ID + 语速映射表。**暂定**：默认音色 `longyuan_v3` 定义在 `src/ccmamaenglish/config.py:DEFAULT_TTS_VOICE_ID`（`TTS_VOICE` 可覆盖，`voice_config.py` 消费）；L1–L5 速度映射在 `voice_config.py`。Sisi 的人工试听/审核仍未完成，属人工验收项。
 3. **已定（票 07）——自纠重写阈值 / 提示词：**
-   - **三维校验**：① 句型——句子须完整匹配约束卡的某个槽位模式（`[n]` 等槽位匹配 1–3 个词，`...` 为开放尾）；② 词汇池——内容词须命中该级词汇池，允许简单复数 / 过去式 / `-ing` 变形；冠词、代词、be/do 等功能词及句型骨架词放行；③ 句长——**软边界**：`max_sentence_length + 2` 词才判越界，不做逐句数字截断（避免电报腔）。
-   - **一次重写**：任一维越界 → 注入式异步 rewriter 至多调用一次；prompt 携带约束卡的全部句型、词汇池、句长上限与越界原句，要求只返回一句、无解释。
-   - **安全回退**：重写仍不合规或 rewriter 报错 → 回退到由约束卡确定性生成的安全模板（用卡内句型 + 词汇池填充），保证合规；绝不循环重写。
-   - **指标**：每轮日志记录 `sentences` / `rewrites` / `fallbacks` / `rewrite_latency_ms`。合规句子一现句界即进入 TTS，TTFT 仅在越界句上增加一次重写延迟。
+   - **四维校验**：① 句型——句子须完整匹配约束卡的某个槽位模式（`[n]` 等槽位匹配 1–3 个词，`...` 为开放尾）；② 词汇池——内容词须命中该级词汇池，允许简单复数 / 过去式 / `-ing` 变形；冠词、代词、be/do 等功能词及句型骨架词放行；③ 机械重复——相邻同词直接判越界（如 `I went to yesterday yesterday.`：槽位虽填了池内词，但听起来像口吃）；④ 句长——**软边界**：`max_sentence_length + 2` 词才判越界，不做逐句数字截断（避免电报腔）。
+   - **线上不重写（off）**：`ChildEnglishProfile` 的 warm-up 与 conversation 都使用 `guard_mode=off`——回复原样进入 TTS，只做整句去重。真机验证表明强行重写会把 LLM 生成的温暖回复替换成固定句型，造成"背书 + 循环提问"；语言难度改由 prompt 的 Level Ceiling 引导。
+   - **legacy soft/strict（仅离线实验）**：`soft` 记录四维校验结果但不改写；`strict` 保留"至多一次异步重写 + `fallback_utterances` 轮换"路径。线上 Profile 都不启用。
+   - **指标**：每轮日志记录 `mode` / `sentences` / `noncompliant` / `rewrites` / `fallbacks` / `rewrite_latency_ms`；线上模式下 `rewrites` 与 `fallbacks` 恒为 0，`noncompliant` 只作诊断，不代表失败。
+   - **按阶段授权**：warm-up / conversation 以及所有寒暄轮都用 `off`（只做整句去重）；`soft`/`strict` 仅供离线实验。
 4. Doubao `speech_text_buffer.replacement` 机制是否启用（可选优化）。
 
 ---
@@ -168,7 +174,7 @@ Profile → 网关（指令）：
 | 5 | 难度信号 | 自动升级 + 家长降级 |
 | 6 | 卡壳阶梯 | 三级（①启发 ②支架 ③重置） |
 | 7 | 硬控维度 | 四维（词汇/句型/语速/句长） |
-| 8 | 句长控制 | 句型模板 + 软约束重写 |
+| 8 | 句长控制 | 句型模板 + prompt 引导 + 软校验观测 |
 | 9 | 中文应答 | 流利=部分成功，求助=卡壳 |
 | 10 | 初始 Level | 按年龄映射 |
 | 11 | 会话结束 | 长静默自动收尾 |

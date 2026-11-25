@@ -95,10 +95,25 @@ def test_step_three_resets_the_topic_without_lowering_any_level_knob() -> None:
     assert third.topic_hint != second.topic_hint
     assert third.level == start.level == 3
     assert third.voice == start.voice
-    assert third.system_prompt.startswith(start.system_prompt)
+    # The conversation stage may have moved on (warm-up -> conversation), but
+    # the level layer itself is untouched.
     assert profile.get_constraint_card(third.level) == card
-    assert all(pattern in third.system_prompt for pattern in card.sentence_patterns)
-    assert all(word in third.system_prompt for word in card.vocabulary)
+    assert "Scaffolding step 3" in third.system_prompt
+    assert "Follow the child's lead" in third.system_prompt
+
+
+def test_step_three_reset_overrides_a_child_topic_with_a_fresh_seed() -> None:
+    profile, source = _source()
+    source.session_start()
+    source.speak("I like dinosaurs.", confidence=0.9, start=1.0, end=2.0)
+
+    source.speak(HELP, confidence=0.9, start=3.0, end=4.0)
+    source.speak(HELP, confidence=0.9, start=5.0, end=6.0)
+    third = source.speak(HELP, confidence=0.9, start=7.0, end=8.0)
+
+    assert profile.ladder_step is LadderStep.RESET_TOPIC
+    assert third.topic_hint != "dinosaurs"
+    assert third.topic_hint != ""
 
 
 def test_repeated_stuck_turns_stay_at_step_three_but_count_every_firing() -> None:
@@ -179,7 +194,7 @@ def test_a_fluent_answer_resets_to_step_one_with_a_different_hint() -> None:
     assert profile.ladder_step is LadderStep.NONE
     assert profile.scaffold_count == 1
     assert "Scaffolding step" not in fluent.system_prompt
-    assert fluent.system_prompt == start.system_prompt
+    assert fluent.guard_mode == "off"
 
     second = source.speak(HELP, confidence=0.9, start=5.0, end=6.0)
     assert profile.ladder_step is LadderStep.IMMERSION_HINT
@@ -236,12 +251,10 @@ def test_partial_success_is_positive_and_never_escalates() -> None:
     assert profile.ladder_step is LadderStep.NONE
     assert profile.scaffold_count == 1
     assert "Scaffolding step" not in partial.system_prompt
-    assert partial.system_prompt.startswith(start.system_prompt)
     assert "answered in Chinese" in partial.system_prompt
 
     second = source.speak(HELP, confidence=0.9, start=5.0, end=6.0)
     assert profile.ladder_step is LadderStep.IMMERSION_HINT
     assert profile.scaffold_count == 2
     assert "Scaffolding step 1" in second.system_prompt
-    assert second.system_prompt.startswith(start.system_prompt)
     assert second.system_prompt != first.system_prompt

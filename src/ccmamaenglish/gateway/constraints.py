@@ -3,12 +3,13 @@
 The business rules stay in the profile: this module receives a card, never the
 profile's state. It has three public pieces:
 
-* :func:`validate_sentence` -- a pure check over the ticket's three dimensions
-  (sentence pattern, vocabulary pool, soft sentence-length boundary).
+* :func:`validate_sentence` -- a pure check over four dimensions (sentence
+  pattern, vocabulary pool, adjacent-word repetition, and the soft
+  sentence-length boundary).
 * :class:`ConstraintGuard` -- compliant text passes untouched; a violating
   sentence gets **at most one** async rewrite; if the rewrite is still
-  non-compliant (or fails) the guard emits a deterministic safe template built
-  from the card, which is guaranteed compliant.
+  non-compliant (or fails) the guard emits deterministic fallback lines from the
+  card. Curated lines rotate so one reply never repeats the same fallback.
 * :class:`LLMSentenceRewriter` -- the real rewriter, backed by the session's
   Qwen LLM through LiveKit's ``llm.LLM`` seam.
 
@@ -23,6 +24,11 @@ Design thresholds (also recorded in ARCHITECTURE.md §7 item 3):
   sentence is only rejected after ``max_sentence_length + LENGTH_GRACE_WORDS``.
   This deliberately avoids the per-sentence numeric truncation the ADR warns
   about (which produces telegraph-style speech).
+* **Adjacent repetition is a hard failure.** A sentence containing the same
+  word twice in a row ("I went to yesterday yesterday.") is rejected even when
+  its pattern and vocabulary otherwise fit: a slot can be filled with a
+  literally valid but nonsensical word, and speaking that stutter is worse than
+  one rewrite or a curated fallback.
 
 The validator is synchronous and deterministic. Only the injected rewriter does
 I/O, which keeps the seam testable with fakes.
@@ -42,7 +48,7 @@ from typing import Protocol, runtime_checkable
 from livekit.agents import llm
 
 from .._util import CONTRACTION_WORD_RE
-from ..profiles.base import ConstraintCard
+from ..profiles.base import ConstraintCard, GuardMode
 
 logger = logging.getLogger(__name__)
 
@@ -100,6 +106,7 @@ class Violation(str, Enum):
 
     PATTERN = "pattern"
     VOCABULARY = "vocabulary"
+    REPETITION = "repetition"
     LENGTH = "length"
 
 
@@ -135,6 +142,7 @@ class ConstraintStats:
     """Per-turn counters recorded for TTFT/impact reporting."""
 
     sentences: int = 0
+    noncompliant: int = 0
     rewrites: int = 0
     fallbacks: int = 0
     rewrite_latency_seconds: float = 0.0
@@ -234,6 +242,9 @@ def validate_sentence(card: ConstraintCard, text: str) -> ValidationResult:
     if offending_words:
         violations.append(Violation.VOCABULARY)
 
+    if any(left == right for left, right in zip(words, words[1:])):
+        violations.append(Violation.REPETITION)
+
     if len(words) > length_limit:
         violations.append(Violation.LENGTH)
 
@@ -258,19 +269,31 @@ def build_rewrite_prompt(card: ConstraintCard, text: str) -> str:
         f"{patterns}\n"
         f"Use only words from this vocabulary pool: {vocabulary}\n"
         "Closed-class grammar words (articles, pronouns, is/are/do) are allowed.\n"
+        "Use natural, grammatically correct English.\n"
+        "Do not repeat the same word twice in a row.\n"
         f"Keep it to at most {card.max_sentence_length} words.\n"
         f"Offending sentence: {text}\n"
     )
 
 
-def safe_template(card: ConstraintCard) -> str:
-    """Build a deterministic, guaranteed-compliant utterance from the card.
+def _collapse_adjacent_duplicates(text: str) -> str:
+    """Drop immediately repeated words ("yesterday yesterday" -> "yesterday").
 
-    The first pattern is filled with vocabulary words (slots and the open-ended
-    ``...`` alike). Because it is derived from the card's own pattern and pool,
-    the result satisfies :func:`validate_sentence`; the test suite asserts that
-    for every real level.
+    The mechanical template can otherwise fill a slot with a word that the
+    pattern already contains, which sounds like a stutter. Curated fallback
+    lines never need this, but it keeps arbitrary cards safe.
     """
+    words: list[str] = []
+    previous: str | None = None
+    for word in text.split():
+        if word != previous:
+            words.append(word)
+        previous = word
+    return " ".join(words)
+
+
+def _mechanical_template(card: ConstraintCard) -> str:
+    """Fill the first pattern with vocabulary words, avoiding literal repeats."""
     vocabulary = [
         word
         for entry in card.vocabulary
@@ -279,20 +302,62 @@ def safe_template(card: ConstraintCard) -> str:
     if not vocabulary:
         vocabulary = ["it"]
 
+    pattern = card.sentence_patterns[0]
+    literal_words = _pattern_literal_words(pattern)
+    # Never fill ``[place]`` with "yesterday" when the pattern already says
+    # "yesterday"; prefer words that add information and cannot duplicate the
+    # sentence skeleton. Fall back to the whole pool if every word is literal.
+    fillers = [word for word in vocabulary if word not in literal_words] or vocabulary
+    # "It's a [n]." must not become "It's a apple.": when the pattern already
+    # contains the article "a", prefer a consonant-initial filler.
+    if "a" in literal_words:
+        fillers = [
+            word for word in fillers if word[:1] not in "aeiou"
+        ] or fillers
+
     index = 0
 
     def fill_slot(_match: re.Match[str]) -> str:
         nonlocal index
-        word = vocabulary[index % len(vocabulary)]
+        word = fillers[index % len(fillers)]
         index += 1
         return word
 
-    filled = re.sub(r"\[[^\]]+\]", fill_slot, _normalize(card.sentence_patterns[0]))
+    filled = re.sub(r"\[[^\]]+\]", fill_slot, _normalize(pattern))
     # Never leave ``...`` empty: an empty tail can strand punctuation and make
     # the sentence look like a truncation, and a vocabulary word keeps the
     # result pattern-matching.
-    filled = filled.replace("...", vocabulary[-1])
+    filled = filled.replace("...", fillers[-1])
+    filled = _collapse_adjacent_duplicates(filled)
     return filled[:1].upper() + filled[1:]
+
+
+def safe_utterances(card: ConstraintCard) -> tuple[str, ...]:
+    """Return the deterministic, guaranteed-compliant fallback lines.
+
+    Real cards ship curated, natural lines that read like a teacher would
+    actually speak. They are re-validated here, so a bad data edit can never
+    reach TTS. Cards without usable lines (stubs, synthetic cards) get one
+    mechanically generated line derived from the card's own pattern and pool.
+    """
+    curated = tuple(
+        line
+        for line in card.fallback_utterances
+        if validate_sentence(card, line).compliant
+    )
+    if curated:
+        return curated
+    return (_mechanical_template(card),)
+
+
+def safe_template(card: ConstraintCard) -> str:
+    """Return the first safe fallback line for ``card``."""
+    return safe_utterances(card)[0]
+
+
+def _sentence_key(text: str) -> str:
+    """Normalize a sentence for whole-sentence duplicate suppression."""
+    return _normalize(text).strip(" .!?。！？")
 
 
 async def _iter_sentences(text: AsyncIterable[str]) -> AsyncIterator[str]:
@@ -320,19 +385,33 @@ class ConstraintGuard:
         card: ConstraintCard,
         rewriter: SentenceRewriter | None = None,
         *,
+        mode: GuardMode = "strict",
+        fallback_offset: int = 0,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self.card = card
         self.rewriter = rewriter
+        self.mode = mode
         self.stats = ConstraintStats()
         self._clock = clock
+        # Rotate through the curated lines so two rejected sentences in the
+        # same reply do not produce the same fallback twice. The gateway also
+        # carries the offset across turns, so consecutive replies do not open
+        # with the same fallback line.
+        self._fallback_index = fallback_offset
 
     async def process_sentence(self, sentence: str) -> GuardedSentence:
         """Return the sentence to speak and record what it cost."""
         text = sentence.strip()
         validation = validate_sentence(self.card, text)
         self.stats.sentences += 1
-        if validation.compliant:
+        if not validation.compliant:
+            self.stats.noncompliant += 1
+        # Only the legacy strict mode may rewrite. ``off`` and ``soft`` both
+        # speak the reply as the LLM wrote it: the child profile shapes the
+        # level through prompts, and a natural sentence must never be replaced
+        # by a canned pattern or fallback line.
+        if self.mode != "strict" or validation.compliant:
             return GuardedSentence(text=text, validation=validation)
 
         if self.rewriter is None:
@@ -362,26 +441,41 @@ class ConstraintGuard:
         self, validation: ValidationResult, *, rewritten: bool
     ) -> GuardedSentence:
         self.stats.fallbacks += 1
+        lines = safe_utterances(self.card)
+        text = lines[self._fallback_index % len(lines)]
+        self._fallback_index += 1
         return GuardedSentence(
-            text=safe_template(self.card),
+            text=text,
             validation=validation,
             rewritten=rewritten,
             used_fallback=True,
         )
 
     async def stream(self, text: AsyncIterable[str]) -> AsyncIterator[str]:
-        """Guard a streaming LLM reply sentence by sentence."""
+        """Guard a streaming LLM reply, speaking each sentence at most once.
+
+        Whole-sentence dedupe is the final line of defence against a repeated
+        greeting/fallback being synthesized twice in one reply, in every guard
+        mode.
+        """
+        spoken: set[str] = set()
         async for sentence in _iter_sentences(text):
             guarded = await self.process_sentence(sentence)
+            key = _sentence_key(guarded.text)
+            if not key or key in spoken:
+                continue
+            spoken.add(key)
             yield guarded.text + " "
 
     def log_summary(self, level: int) -> None:
         """Log per-turn rewrite count and latency for TTFT impact tracking."""
         logger.info(
-            "constraint guard turn: level=%d sentences=%d rewrites=%d "
-            "fallbacks=%d rewrite_latency_ms=%.1f",
+            "constraint guard turn: level=%d mode=%s sentences=%d "
+            "noncompliant=%d rewrites=%d fallbacks=%d rewrite_latency_ms=%.1f",
             level,
+            self.mode,
             self.stats.sentences,
+            self.stats.noncompliant,
             self.stats.rewrites,
             self.stats.fallbacks,
             self.stats.rewrite_latency_seconds * 1000.0,

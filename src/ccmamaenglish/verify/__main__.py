@@ -5,8 +5,9 @@ from __future__ import annotations
 import argparse
 import asyncio
 import sys
-from collections.abc import Awaitable, Callable
+from collections.abc import Callable, Coroutine
 from pathlib import Path
+from typing import Any
 
 from ..config import MissingEnvError
 from . import checks
@@ -41,7 +42,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 def _runners(
     args: argparse.Namespace,
-) -> dict[str, Callable[[], Awaitable[str]]]:
+) -> dict[str, Callable[[], Coroutine[Any, Any, str]]]:
     return {
         "livekit": checks.check_livekit,
         "asr": lambda: checks.check_asr(
@@ -69,7 +70,7 @@ def main(argv: list[str] | None = None) -> int:
     for name in selected:
         print(f"[ .. ] {name}: calling...", flush=True)
         try:
-            detail = asyncio.run(runners[name]())
+            detail: str = asyncio.run(runners[name]())
         except MissingEnvError as error:
             failures += 1
             print(f"[SKIP] {name}: {error}", flush=True)

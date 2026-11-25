@@ -56,7 +56,7 @@ def _utterance(transcript: str = "I see a cat.") -> Utterance:
 
 
 @pytest.mark.parametrize("level", [1, 2, 3, 4, 5])
-def test_opening_greeting_is_proactive_level_appropriate_and_seeds_an_activity(
+def test_opening_greeting_is_warm_level_appropriate_and_seeds_an_activity(
     level: int,
 ) -> None:
     profile = ChildEnglishProfile(initial_level_override=level)
@@ -67,10 +67,32 @@ def test_opening_greeting_is_proactive_level_appropriate_and_seeds_an_activity(
     text = instruction.proactive_text
     assert text
     assert instruction.end_session is False
+    assert instruction.guard_mode == "off"
     assert len(text.split()) <= card.max_sentence_length
-    # The cold-start activity is seeded in both the hint and the spoken greeting.
+    # A warm hello, not a drilled lesson question.
+    assert text.casefold().startswith(("hi", "hello"))
+    assert "?" in text
+    # The cold-start activity is still seeded for the following turns.
     assert instruction.topic_hint
-    assert instruction.topic_hint.split()[0].casefold() in text.casefold()
+
+
+def test_level_five_opening_is_warm_and_does_not_interrogate() -> None:
+    profile = ChildEnglishProfile(initial_level_override=5)
+
+    text = profile.on_session_start().proactive_text.casefold()
+
+    assert "good to chat with you" in text
+    assert "how is your day" in text
+    # The past-tense theme arrives through the later bridge, not the opening.
+    assert "yesterday" not in text
+
+
+def test_level_one_opening_is_a_complete_sentence() -> None:
+    profile = ChildEnglishProfile(initial_level_override=1)
+
+    text = profile.on_session_start().proactive_text
+
+    assert text == "Hi! How are you?"
 
 
 def test_session_start_records_the_injected_clock_time() -> None:
@@ -399,4 +421,6 @@ def test_partial_success_guidance_disappears_after_the_next_turn() -> None:
     )
     following = profile.on_turn_end()
 
-    assert following.system_prompt == start.system_prompt
+    # The one-shot hint disappears; the prompt itself may move from warm-up to
+    # the bridge stage.
+    assert "answered in Chinese" not in following.system_prompt

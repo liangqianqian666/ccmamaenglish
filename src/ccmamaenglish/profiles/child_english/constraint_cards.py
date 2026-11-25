@@ -35,6 +35,7 @@ class LevelSpec:
     speed: float
     expected_response: str
     speed_guidance: str
+    fallback_utterances: tuple[str, ...] = ()
 
     def to_constraint_card(self) -> ConstraintCard:
         """Project onto the stable seam type the gateway knows."""
@@ -43,6 +44,7 @@ class LevelSpec:
             vocabulary=self.vocabulary,
             max_sentence_length=self.max_sentence_length,
             speed=self.speed,
+            fallback_utterances=self.fallback_utterances,
         )
 
 
@@ -85,15 +87,17 @@ class ConstraintBook:
             (
                 "You are CC Mama, a warm English teacher for a young child.",
                 f"You are speaking at Level {spec.level}.",
-                f"Use only these sentence patterns: {patterns}",
-                f"Use words from this vocabulary pool: {vocabulary}",
+                f"Prefer these sentence patterns when you ask: {patterns}",
+                f"Try to use words from this vocabulary pool: {vocabulary}",
                 (
                     "Keep each sentence to at most "
                     f"{spec.max_sentence_length} words."
                 ),
                 f"Expect the child to answer with: {spec.expected_response}",
                 f"Speaking speed: {spec.speed_guidance}",
-                "Stay inside these patterns, words, and sentence lengths in every reply.",
+                "Stay close to these patterns, words, and sentence lengths, "
+                "but always reply to the child naturally first; never force a "
+                "pattern if it would sound stiff.",
             )
         )
 
@@ -110,6 +114,13 @@ def _require_text(value: Any, field: str) -> str:
     if not isinstance(value, str) or not value:
         raise ValueError(f"{field} must be a non-empty string")
     return value
+
+
+def _optional_list(value: Any, field: str) -> tuple[str, ...]:
+    """Parse an optional list of strings; a missing key means ``()``."""
+    if value is None:
+        return ()
+    return _require_list(value, field)
 
 
 def _parse_level(level_key: str, raw: Any) -> LevelSpec:
@@ -137,6 +148,10 @@ def _parse_level(level_key: str, raw: Any) -> LevelSpec:
         ),
         speed_guidance=_require_text(
             raw.get("speed_guidance"), f"level {level}.speed_guidance"
+        ),
+        fallback_utterances=_optional_list(
+            raw.get("fallback_utterances"),
+            f"level {level}.fallback_utterances",
         ),
     )
 

@@ -34,6 +34,7 @@ from ..base import (
     MAX_LEVEL,
     MIN_LEVEL,
     ConstraintCard,
+    GuardMode,
     Mode,
     SessionLifecycleConfig,
     TurnInstruction,
@@ -82,12 +83,34 @@ LEVEL_OVERRIDE_ENV = "CC_INITIAL_LEVEL_OVERRIDE"
 # the same simple-English budget as an LLM reply. ``{key}`` is one activity word
 # and ``{topic}`` is the full cold-start topic.
 _GREETING_TEMPLATES: dict[int, str] = {
-    1: "Hi! {Key}!",
-    2: "Hi! Let's do {key}.",
-    3: "Hi! Let's talk about {topic}.",
-    4: "Hello! Let's talk about {topic} today.",
-    5: "Hi there! Let's talk about {topic} today. What do you like?",
+    # Warm hello first. The Seed Theme is offered only later and only when the
+    # child has no topic of their own.
+    1: "Hi! How are you?",
+    2: "Hi! I'm CC. How are you?",
+    3: "Hi! I'm CC Mama. How is your day?",
+    4: "Hello! It's so good to chat with you today. How are you feeling?",
+    5: "Hi there! It's so good to chat with you today. How is your day going?",
 }
+
+#: Appended to the conversation prompt: the child leads, Level is a ceiling.
+_CONVERSATION_GUIDE = (
+    "Follow the child's lead. React to what the child just said before asking "
+    "anything new. If the child changes the subject, go with it. Never repeat "
+    "a question you already asked. If the child says they don't know, offer a "
+    "simple choice or one example instead of asking again."
+)
+
+#: Short greetings/fillers that should always get a warm, natural reply rather
+#: than a drilled sentence, even after conversation has started.
+_SMALL_TALK_WORDS = frozenset(
+    "hi hello hey good morning afternoon evening how are you i m am fine okay "
+    "ok great nice to meet thanks thank bye see later today what s up doing it "
+    "going teacher cc mama day feeling".split()
+)
+_GREETING_WORDS = frozenset(
+    {"hi", "hello", "hey", "morning", "afternoon", "evening"}
+)
+_CHINESE_GREETINGS = ("你好", "嗨", "老师好", "早上好", "晚上好")
 _SCAFFOLD_TEXTS: dict[int, str] = {
     1: "Take time. Try again.",
     2: "Take your time. Try again.",
@@ -100,7 +123,15 @@ _REPROMPT_TEMPLATES: dict[int, str] = {
     2: "New game! Let's play {key}.",
     3: "Let's try something new. {topic}?",
     4: "Let's try something new. Tell me about {topic}.",
-    5: "Let's try something new. Tell me about {topic} now.",
+    5: "Let's try something new. Tell me about {topic}.",
+}
+#: Re-engagement keeps the child's own topic when one exists.
+_CHILD_TOPIC_REPROMPT_TEMPLATES: dict[int, str] = {
+    1: "Let's keep going! {Key}?",
+    2: "Let's talk more! {Key}?",
+    3: "Let's keep talking about {topic}. Tell me more!",
+    4: "Let's stay with {topic}. What else do you like?",
+    5: "Let's keep talking about {topic}. What else can you tell me?",
 }
 _GOODBYE_TEXTS: dict[int, str] = {
     1: "Bye bye! Good job!",
@@ -198,6 +229,10 @@ class ChildEnglishProfile:
         # Set while a partial-success turn awaits its next instruction; the
         # hint is included exactly once and then cleared.
         self._partial_success_pending = False
+        # True only for the reply to the child's most recent turn when that
+        # turn was just a greeting/filler. Cleared by ``on_turn_end`` so later
+        # silence checkpoints cannot inherit warm-up mode.
+        self._small_talk_pending = False
         self._session_started_at: float | None = None
         self._session_ended_at: float | None = None
         self._session_ended = False
@@ -330,17 +365,23 @@ class ChildEnglishProfile:
         # The child is back: an unanswered re-prompt is no longer "unanswered",
         # so the next away silence starts the re-prompt cycle from the top.
         self._away_reprompted = False
+        self._small_talk_pending = _is_small_talk(utterance.transcript)
         # A new child turn closes the previous reply window: a late proactive
         # message must not be paired with the turn that just started.
         self._awaiting_ai_text_for_seq = None
-        previous_topic = self._topics.topic
-        self._topics.on_utterance(utterance.transcript)
-        if self._topics.topic != previous_topic:
-            logger.info(
-                "topic follow: %r -> %r", previous_topic, self._topics.topic
-            )
         level_before = self.level
         signal = self._signals.on_utterance(utterance)
+        # Only a confidently fluent English turn may move the topic. Fillers,
+        # stuck turns and low-confidence ASR noise must not hijack the thread.
+        if signal is TurnSignal.FLUENT:
+            previous_topic = self._topics.child_topic
+            self._topics.on_utterance(utterance.transcript)
+            if self._topics.child_topic != previous_topic:
+                logger.info(
+                    "child topic: %r -> %r",
+                    previous_topic,
+                    self._topics.child_topic,
+                )
         if self.level != level_before:
             logger.info(
                 "level auto-upgrade: %d -> %d (turn %d)",
@@ -429,12 +470,14 @@ class ChildEnglishProfile:
         # An observed-silence ladder reset is deferred until the next real
         # instruction, so observation itself never rotates the topic.
         if self._pending.reset_topic:
-            self._topics.reprompt()
+            self._topics.reset_to_seed()
         instruction = self._instruction(
             self._pending,
             include_partial_success_hint=self._partial_success_pending,
+            rapport=self._small_talk_pending,
         )
         self._partial_success_pending = False
+        self._small_talk_pending = False
         if self._signals.turns:
             # Record the reply's actual mode and level: the ladder intervention
             # decides the former and an auto-upgrade may just have changed the
@@ -634,7 +677,12 @@ class ChildEnglishProfile:
         return _SCAFFOLD_TEXTS[self.level]
 
     def _reprompt_text(self) -> str:
-        return _render(_REPROMPT_TEMPLATES[self.level], self._topics.topic)
+        if self._topics.child_topic:
+            return _render(
+                _CHILD_TOPIC_REPROMPT_TEMPLATES[self.level],
+                self._topics.child_topic,
+            )
+        return _render(_REPROMPT_TEMPLATES[self.level], self._topics.seed_topic)
 
     def _goodbye_text(self) -> str:
         return _GOODBYE_TEXTS[self.level]
@@ -645,17 +693,17 @@ class ChildEnglishProfile:
         """Feed one classified signal to the ladder for the next instruction.
 
         A PENDING signal is transparent: it neither advances the ladder nor
-        replaces an already-pending intervention. A level-3 intervention can
-        rotate the topic through ``TopicEngine.reprompt``; ``observe_silence``
-        defers that rotation to the next real instruction. The level layer is
-        never touched.
+        replaces an already-pending intervention. A level-3 intervention resets
+        to a fresh Seed Theme (the child is stuck, so scaffolding may override
+        the Child Topic); ``observe_silence`` defers that reset to the next real
+        instruction. The level layer is never touched.
         """
         if signal is TurnSignal.PENDING:
             return
         intervention = self._ladder.on_signal(signal)
         if intervention.reset_topic:
             if apply_topic_reset:
-                self._topics.reprompt()
+                self._topics.reset_to_seed()
                 # Mark it applied so ``on_turn_end`` does not rotate twice.
                 intervention = replace(intervention, reset_topic=False)
         if intervention.step is not LadderStep.NONE:
@@ -673,10 +721,15 @@ class ChildEnglishProfile:
         intervention: Intervention = NO_INTERVENTION,
         *,
         include_partial_success_hint: bool = False,
+        rapport: bool = False,
     ) -> TurnInstruction:
         level = self.level
         card = self._book.card(level)
-        prompt = self._book.render_prompt(level)
+        stage = self._conversation_stage(rapport=rapport)
+        if stage == "warmup":
+            prompt = self._warmup_prompt(level, card.max_sentence_length)
+        else:
+            prompt = self._conversation_prompt(level, card.max_sentence_length)
         if intervention.prompt_hint:
             prompt = f"{prompt}\n{intervention.prompt_hint}"
         if include_partial_success_hint:
@@ -684,13 +737,89 @@ class ChildEnglishProfile:
         mode = self._mode
         if intervention.step is not LadderStep.NONE:
             mode = intervention.mode
+        # The live agent never rewrites a reply. Level is a prompt-level
+        # ceiling; the gateway only de-duplicates sentences in ``off`` mode.
+        # ``soft``/``strict`` remain available for offline experiments.
+        guard_mode: GuardMode = "off"
         return TurnInstruction(
             system_prompt=prompt,
             voice=self._voice_config.voice_for_level(level, card.speed),
             level=level,
             mode=mode,
             topic_hint=self._topics.topic,
+            guard_mode=guard_mode,
         )
+
+    def _conversation_stage(self, *, rapport: bool) -> str:
+        """Warm-up for the first two child turns or a greeting; then conversation."""
+        if rapport:
+            return "warmup"
+        if len(self._signals.turns) <= 2:
+            return "warmup"
+        return "conversation"
+
+    def _warmup_prompt(self, level: int, max_words: int) -> str:
+        """Prompt for hello / small talk: warm, natural, no pattern drilling."""
+        return "\n".join(
+            (
+                "You are CC Mama, a warm, playful English teacher talking "
+                "with a young child.",
+                f"You are speaking at Level {level}.",
+                "This is the warm-up: simply say hello and get to know the child.",
+                "If the child says hello or makes small talk, greet them back "
+                "warmly and naturally first.",
+                "Do not recite lesson sentences, drill grammar, or quiz the child.",
+                "Follow the child's lead: if they are telling you something, "
+                "stay with it and do not change the subject.",
+                "React to what the child actually said, then ask at most one "
+                "friendly question about their day, feelings, or what they are doing.",
+                "Use very simple English and keep each sentence to at most "
+                f"{max_words} words.",
+            )
+        )
+
+    def _conversation_prompt(self, level: int, max_words: int) -> str:
+        """Child-led conversation with Level as a ceiling, not a target list."""
+        spec = self._book.spec(level)
+        lines = [
+            "You are CC Mama, a warm, playful English teacher talking "
+            "with a young child.",
+            f"You are speaking at Level {level}.",
+            _CONVERSATION_GUIDE,
+            "Do not recite lesson sentences or sound like a quiz.",
+            "Speak at or below Level "
+            f"{level}: use simple words, sentences of at most {max_words} "
+            f"words, speaking speed {spec.speed_guidance}.",
+            "Ask at most one question in a reply.",
+        ]
+        if not self._topics.has_child_topic and self._topics.seed_topic:
+            lines.append(
+                "If the child has no topic, gently offer today's theme: "
+                f"{self._topics.seed_topic}."
+            )
+        return "\n".join(lines)
+
+
+def _is_small_talk(transcript: str) -> bool:
+    """True for a greeting/filler turn that should get a warm reply, not a drill."""
+    text = transcript.strip()
+    if not text:
+        return False
+    words = [word.casefold() for word in WORD_RE.findall(text)]
+    if words:
+        if len(words) > 6:
+            return False
+        # "Hi, I'm Tom" is still a greeting worth answering warmly.
+        if words[0] in _GREETING_WORDS:
+            return True
+        if words[:2] in (
+            ["good", "morning"],
+            ["good", "afternoon"],
+            ["good", "evening"],
+        ):
+            return True
+        return all(word in _SMALL_TALK_WORDS for word in words)
+    return any(greeting in text for greeting in _CHINESE_GREETINGS)
 
 
 def _topic_key(topic: str) -> str:

@@ -72,7 +72,7 @@ qrencode -t ANSIUTF8 "https://<tunnel-host>/?k=cc-demo"
 | 时间 | 演示动作 | 画面 / 要展示的证据 |
 |---|---|---|
 | 0:00–0:30 | 孩子点开始，听开场问候 | H5 页面只有按钮与静止画面；终端 `session start: level=2 topic=...` |
-| 0:30–1:15 | 孩子主动说池外话题（如 *I like dinosaurs*） | 终端 `topic follow: ... -> 'dinosaurs'`；下一轮 `topic_hint` 跟随 |
+| 0:30–1:15 | 孩子主动说池外话题（如 *I like dinosaurs*） | 终端 `child topic: ... -> 'dinosaurs'`；下一轮 `topic_hint` 跟随 |
 | 1:15–2:05 | 连续两轮流利回答 | 终端 `level auto-upgrade: 2 -> 3 (turn 2)`，随后 `constraint guard turn: level=3 ...` |
 | 2:05–3:05 | 连续三次卡壳/求助 | 终端依次 `scaffold step 1` / `2` / `3`；第 2 级 `mode=scaffolding`，第 3 级话题重置但 Level 不变 |
 | 3:05–3:30 | 在 AI 说话中途插话 | 终端 `barge-in observed`；AI 停声后回应新句子 |
@@ -83,7 +83,7 @@ qrencode -t ANSIUTF8 "https://<tunnel-host>/?k=cc-demo"
 ### 每个时刻要指给镜头看的日志
 
 - **开场问候**：`session start: level=2 topic='...' age=5`。
-- **孩子主导话题**：`topic follow: '...' -> 'dinosaurs'`（或孩子实际说的词）。
+- **孩子主导话题**：`child topic: '...' -> 'dinosaurs'`（或孩子实际说的词）。
 - **自动升级**：`level auto-upgrade: 2 -> 3 (turn N)`；下一轮
   `constraint guard turn: level=3 sentences=... rewrites=... fallbacks=... rewrite_latency_ms=...`。
 - **三级支架**：

@@ -40,7 +40,7 @@ def test_session_start_and_topic_following_are_logged(
     messages = [record.getMessage() for record in caplog.records]
     assert any("session start: level=2" in message for message in messages)
     assert any(
-        "topic follow" in message and "dinosaurs" in message
+        "child topic" in message and "dinosaurs" in message
         for message in messages
     )
 

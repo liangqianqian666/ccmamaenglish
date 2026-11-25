@@ -26,7 +26,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from ..._util import WORD_RE, load_file_json, load_package_json
+from ..._util import CONTRACTION_WORD_RE, load_file_json, load_package_json
 
 DATA_PACKAGE = "ccmamaenglish.profiles.child_english"
 DATA_FILE = "data/activities.json"
@@ -43,9 +43,11 @@ _TOPIC_STOPWORDS: frozenset[str] = frozenset(
         "as",
         "at",
         "be",
+        "afternoon",
         "because",
         "but",
         "by",
+        "bye",
         "can",
         "come",
         "could",
@@ -54,11 +56,18 @@ _TOPIC_STOPWORDS: frozenset[str] = frozenset(
         "do",
         "does",
         "don",
+        "evening",
+        "fine",
         "for",
         "from",
         "get",
         "go",
+        "good",
         "got",
+        "great",
+        "hello",
+        "hey",
+        "hi",
         "has",
         "have",
         "he",
@@ -82,6 +91,7 @@ _TOPIC_STOPWORDS: frozenset[str] = frozenset(
         "look",
         "m",
         "me",
+        "morning",
         "my",
         "no",
         "not",
@@ -137,6 +147,35 @@ _TOPIC_STOPWORDS: frozenset[str] = frozenset(
         "yes",
         "you",
         "your",
+        # Time words, numbers and filler tokens are not child-chosen topics;
+        # letting them through makes the prompt chase ASR noise.
+        "about",
+        "ah",
+        "anything",
+        "eight",
+        "five",
+        "four",
+        "hmm",
+        "nine",
+        "nothing",
+        "oh",
+        "one",
+        "seven",
+        "six",
+        "something",
+        "ten",
+        "thing",
+        "things",
+        "three",
+        "today",
+        "tomorrow",
+        "two",
+        "uh",
+        "um",
+        "yeah",
+        "yep",
+        "nope",
+        "yesterday",
     }
 )
 
@@ -210,24 +249,126 @@ def load_activity_pool(path: str | Path | None = None) -> ActivityPool:
     return _parse(raw)
 
 
-def detect_topic(transcript: str) -> str | None:
-    """Extract the child's topic from one utterance, or ``None``.
+#: Colors, sizes, numbers and time words describe a topic; they never become one.
+_DETAIL_STOPWORDS: frozenset[str] = frozenset(
+    {
+        "big",
+        "black",
+        "blue",
+        "brown",
+        "eight",
+        "fast",
+        "five",
+        "four",
+        "green",
+        "huge",
+        "little",
+        "long",
+        "nine",
+        "one",
+        "orange",
+        "pink",
+        "purple",
+        "red",
+        "seven",
+        "short",
+        "six",
+        "slow",
+        "small",
+        "tall",
+        "ten",
+        "three",
+        "tiny",
+        "today",
+        "tomorrow",
+        "two",
+        "very",
+        "white",
+        "yellow",
+        "yesterday",
+    }
+)
 
-    Only English content words count: pronouns, articles, auxiliaries and
-    common answer verbs are skipped. The last content word is the head of a
-    simple English phrase ("I like cars" -> ``cars``, "my dog" -> ``dog``).
-    Chinese turns and pure fillers ("yes", "ok") leave the topic unchanged.
-    """
-    content = [
-        word.casefold()
-        for word in WORD_RE.findall(transcript)
-        if word.casefold() not in _TOPIC_STOPWORDS
+#: Explicit frames that introduce a topic. ``first`` takes the first content
+#: word after the frame ("my dinosaur is red" -> dinosaur); ``last`` takes the
+#: last ("I like red cars" -> cars).
+_TOPIC_FRAMES: tuple[tuple[tuple[str, ...], str], ...] = (
+    (("let's", "talk", "about"), "last"),
+    (("let", "us", "talk", "about"), "last"),
+    (("i", "want", "to", "talk", "about"), "last"),
+    (("i", "wanna", "talk", "about"), "last"),
+    (("i", "like"), "last"),
+    (("i", "have", "a"), "first"),
+    (("i", "have"), "first"),
+    (("i", "see", "a"), "first"),
+    (("i", "see"), "first"),
+    (("this", "is", "a"), "first"),
+    (("it", "is", "a"), "first"),
+    (("there", "is", "a"), "first"),
+    (("my",), "first"),
+)
+
+
+def _tokens(transcript: str) -> list[str]:
+    return CONTRACTION_WORD_RE.findall(transcript.casefold())
+
+
+def _after_phrase(words: list[str], phrase: tuple[str, ...]) -> list[str] | None:
+    width = len(phrase)
+    for index in range(len(words) - width + 1):
+        if tuple(words[index : index + width]) == phrase:
+            return words[index + width :]
+    return None
+
+
+def _content_after(words: list[str]) -> list[str]:
+    return [
+        word
+        for word in words
+        if word not in _TOPIC_STOPWORDS and word not in _DETAIL_STOPWORDS
     ]
-    return content[-1] if content else None
+
+
+def _same_topic(left: str, right: str) -> bool:
+    """Treat a simple singular/plural variant as the same child topic."""
+
+    def singular(word: str) -> str:
+        if word.endswith("s") and not word.endswith("ss"):
+            return word[:-1]
+        return word
+
+    return singular(left) == singular(right)
+
+
+def detect_explicit_topic(transcript: str) -> str | None:
+    """Return a topic the child explicitly introduced, or ``None``.
+
+    Only explicit frames ("let's talk about X", "I like X", "my X", "I have a
+    X", ...) and a lone content word count. Colors, sizes, numbers and time
+    words are details, so "my dinosaur is red" keeps ``dinosaur``. Ambiguous
+    turns return ``None``: the LLM's conversation history still follows the
+    child, and a missed label is safer than a wrong one.
+    """
+    words = _tokens(transcript)
+    if not words:
+        return None
+
+    for phrase, mode in _TOPIC_FRAMES:
+        after = _after_phrase(words, phrase)
+        if after is None:
+            continue
+        candidates = _content_after(after)
+        if candidates:
+            return candidates[0] if mode == "first" else candidates[-1]
+
+    if len(words) == 1 and words[0] not in _TOPIC_STOPWORDS:
+        if words[0] not in _DETAIL_STOPWORDS:
+            return words[0]
+    return None
 
 
 class TopicEngine:
-    """Stateful topic following plus cold-start activity rotation."""
+    """Sticky child topics plus a separate seed-theme rotation."""
 
     def __init__(
         self,
@@ -236,7 +377,8 @@ class TopicEngine:
         initial_topic: str = "",
     ) -> None:
         self._pool = pool or load_activity_pool()
-        self._topic = initial_topic.strip()
+        self._child_topic: str | None = None
+        self._seed_topic = initial_topic.strip()
         self._last_activity_id: str | None = None
 
     @property
@@ -244,43 +386,73 @@ class TopicEngine:
         return self._pool
 
     @property
+    def child_topic(self) -> str | None:
+        """The sticky topic the child explicitly introduced, if any."""
+        return self._child_topic
+
+    @property
+    def seed_topic(self) -> str:
+        """The activity-pool theme used only when no Child Topic exists."""
+        return self._seed_topic
+
+    @property
+    def has_child_topic(self) -> bool:
+        return self._child_topic is not None
+
+    @property
     def topic(self) -> str:
-        """The topic hint for the next instruction (empty until cold start)."""
-        return self._topic
+        """The current hint: Child Topic first, Seed Theme otherwise."""
+        return self._child_topic or self._seed_topic
 
     def dump_state(self) -> dict[str, object]:
-        """Serialize the topic and activity rotation cursor."""
+        """Serialize both topic layers and the activity rotation cursor."""
         return {
-            "topic": self._topic,
+            "topic": self.topic,
+            "child_topic": self._child_topic,
+            "seed_topic": self._seed_topic,
             "last_activity_id": self._last_activity_id,
         }
 
     def load_state(self, data: Mapping[str, Any]) -> None:
         """Restore a snapshot produced by :meth:`dump_state`."""
-        self._topic = str(data.get("topic", ""))
+        child = data.get("child_topic")
+        self._child_topic = None if not child else str(child)
+        # Older snapshots only had ``topic``; treat it as the seed theme.
+        self._seed_topic = str(data.get("seed_topic") or data.get("topic") or "")
         last = data.get("last_activity_id")
         self._last_activity_id = None if last is None else str(last)
 
     def on_utterance(self, transcript: str) -> str:
-        """Follow the child's English topic when one is present."""
-        detected = detect_topic(transcript)
-        if detected is not None:
-            self._topic = detected
-        return self._topic
+        """Update the sticky Child Topic when the child explicitly introduces one."""
+        detected = detect_explicit_topic(transcript)
+        if detected is not None and (
+            self._child_topic is None
+            or not _same_topic(self._child_topic, detected)
+        ):
+            self._child_topic = detected
+        return self.topic
 
     def cold_start(self) -> str:
-        """Choose an activity only when there is no topic at all yet."""
-        if not self._topic:
-            self._start_activity()
-        return self._topic
+        """Choose a seed activity only when there is no topic at all yet."""
+        if not self._child_topic and not self._seed_topic:
+            self._start_seed_activity()
+        return self.topic
 
     def reprompt(self) -> str:
-        """Throw a fresh activity, rotating past the one just used."""
-        self._start_activity()
-        return self._topic
+        """Re-engage within a Child Topic, or rotate the Seed Theme when none."""
+        if self._child_topic:
+            return self._child_topic
+        self._start_seed_activity()
+        return self._seed_topic
 
-    def _start_activity(self) -> Activity:
+    def reset_to_seed(self) -> str:
+        """Scaffolding reset: drop the Child Topic and rotate a fresh Seed Theme."""
+        self._child_topic = None
+        self._start_seed_activity()
+        return self._seed_topic
+
+    def _start_seed_activity(self) -> Activity:
         activity = self._pool.next_after(self._last_activity_id)
         self._last_activity_id = activity.id
-        self._topic = activity.topic
+        self._seed_topic = activity.topic
         return activity

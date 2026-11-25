@@ -26,7 +26,13 @@
       "max_sentence_length": 4,
       "speed": 0.65,
       "expected_response": "one word or a short phrase",
-      "speed_guidance": "very slow, about 0.6-0.7x"
+      "speed_guidance": "very slow, about 0.6-0.7x",
+      "fallback_utterances": [
+        "It's a red ball.",
+        "Is it big?",
+        "Do you like cats?",
+        "It's a blue ball."
+      ]
     },
     "2": {
       "sentence_patterns": [
@@ -49,7 +55,13 @@
       "max_sentence_length": 6,
       "speed": 0.75,
       "expected_response": "a short phrase",
-      "speed_guidance": "slow, about 0.7-0.8x"
+      "speed_guidance": "slow, about 0.7-0.8x",
+      "fallback_utterances": [
+        "I see a cat.",
+        "It's a bird.",
+        "Do you like bananas?",
+        "I see a fish."
+      ]
     },
     "3": {
       "sentence_patterns": [
@@ -67,12 +79,19 @@
         "in",
         "where",
         "who",
-        "park"
+        "park",
+        "ball"
       ],
       "max_sentence_length": 10,
       "speed": 0.8,
       "expected_response": "a short complete sentence",
-      "speed_guidance": "moderate, about 0.8x"
+      "speed_guidance": "moderate, about 0.8x",
+      "fallback_utterances": [
+        "Where is the park?",
+        "Who is in the park?",
+        "I see a ball.",
+        "The ball is in the park."
+      ]
     },
     "4": {
       "sentence_patterns": [
@@ -94,7 +113,13 @@
       "max_sentence_length": 14,
       "speed": 0.9,
       "expected_response": "a complete sentence with one detail",
-      "speed_guidance": "steady, about 0.9x"
+      "speed_guidance": "steady, about 0.9x",
+      "fallback_utterances": [
+        "I feel happy when I play.",
+        "I like today because I play.",
+        "I feel sad when I play.",
+        "I like morning because I play."
+      ]
     },
     "5": {
       "sentence_patterns": [
@@ -111,12 +136,22 @@
         "went",
         "because",
         "favorite",
-        "again"
+        "again",
+        "park",
+        "zoo",
+        "play",
+        "fun"
       ],
       "max_sentence_length": 20,
       "speed": 1.0,
       "expected_response": "two or three connected sentences",
-      "speed_guidance": "natural, about 1.0x"
+      "speed_guidance": "natural, about 1.0x",
+      "fallback_utterances": [
+        "What did you do yesterday?",
+        "I went to the park yesterday.",
+        "I will play tomorrow.",
+        "I like the zoo because it is fun."
+      ]
     }
   }
 }
