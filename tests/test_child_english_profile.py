@@ -117,6 +117,9 @@ def test_conversation_moves_from_warmup_to_child_led_conversation(
     # child keeps the lead.
     assert conversation.guard_mode == "off"
     assert "Follow the child's lead" in conversation.system_prompt
+    assert "clearly garbled" in conversation.system_prompt
+    assert "very short Chinese question" in conversation.system_prompt
+    assert "Never answer your own" in conversation.system_prompt
     assert "Speak at or below Level 5" in conversation.system_prompt
     assert "at most 20 words" in conversation.system_prompt
     assert "I went to [place] yesterday." not in conversation.system_prompt
