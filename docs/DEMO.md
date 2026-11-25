@@ -10,7 +10,7 @@
 ## 0. 一次性预检（录制前 10 分钟）
 
 ```bash
-cd path/to/ccmamaenglish
+cd "$(git rev-parse --show-toplevel)"
 
 # 真实凭证：LIVEKIT_URL / LIVEKIT_API_KEY / LIVEKIT_API_SECRET / DASHSCOPE_API_KEY
 test -f .env || { cp .env.example .env; $EDITOR .env; }
@@ -33,7 +33,7 @@ mkdir -p "$HOME/ccmamaenglish-demo-evidence"
 **终端 A：网关 + 家长报告落盘。** 报告默认不写仓库，这里显式写到仓库外：
 
 ```bash
-cd path/to/ccmamaenglish
+cd "$(git rev-parse --show-toplevel)"
 CC_REPORT_PATH="$HOME/ccmamaenglish-demo-evidence/parent-report-live.json" \
 AGENT_PROFILE=ccmamaenglish.profiles.child_english:ChildEnglishProfile \
   .venv/bin/cc-agent dev 2>&1 | tee "$HOME/ccmamaenglish-demo-evidence/gateway.log"
@@ -48,7 +48,7 @@ gateway session started: profile=ChildEnglishProfile level=2 voice=longyuan_v3
 **终端 B：H5 静默屏 + 同源 token（票 12）：**
 
 ```bash
-cd path/to/ccmamaenglish
+cd "$(git rev-parse --show-toplevel)"
 export CC_H5_GATE=cc-demo
 CC_H5_PORT=8000 .venv/bin/python tools/h5_demo.py
 ```
