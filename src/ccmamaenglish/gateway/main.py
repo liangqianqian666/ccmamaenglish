@@ -24,6 +24,7 @@ from livekit.agents import (
     AgentSession,
     JobContext,
     ModelSettings,
+    RecordingOptions,
     WorkerOptions,
     cli,
     get_job_context,
@@ -574,7 +575,15 @@ async def entrypoint(ctx: JobContext) -> None:
 
         ctx.add_shutdown_callback(on_shutdown)
         await ctx.connect()
-        await session.start(room=ctx.room, agent=agent)
+        # CCmamaEnglish stores no session audio. The agent-side RecorderIO runs
+        # its own encoder thread and has crashed natively (SIGSEGV in
+        # liblivekit_ffi) on macOS when the child's audio stream starts.
+        # Keep traces/logs/transcripts, but disable the audio recorder.
+        await session.start(
+            room=ctx.room,
+            agent=agent,
+            record=RecordingOptions(audio=False),
+        )
         logger.info(
             "gateway session started: profile=%s level=%s voice=%s",
             type(profile).__name__,

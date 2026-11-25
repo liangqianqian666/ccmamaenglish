@@ -129,6 +129,7 @@ Profile → 网关（指令）：
 ## 5. 数据与合规
 
 - 只存**转写文本 + 信号指标**（卡壳次数 / 静默时长 / Level 变化 / 词汇统计），**不存原始音频**。
+- **Agent 侧音频录制默认关闭**：`AgentSession.start(record=RecordingOptions(audio=False))`，保留 traces / logs / transcript。原因：macOS 上 RecorderIO 编码线程曾在 child 音频流接入时触发 `liblivekit_ffi` SIGSEGV；关闭它同时满足“不存原始音频”。
 
 ---
 
