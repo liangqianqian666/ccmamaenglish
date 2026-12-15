@@ -2,6 +2,7 @@
 name = "ccmamaenglish"
 version = "0.1.0"
 description = "CCmamaEnglish — screen-free English voice coach for young children (Base B skeleton)"
+license = {text = "Apache-2.0"}
 requires-python = ">=3.10,<3.15"
 dependencies = [
     "livekit-agents>=1.8.11,<1.9",

@@ -14,3 +14,6 @@ samples/
 
 # Local agent tooling state (settings.local.json, worktrees), not committed.
 .claude/
+
+# Internal planning notes, kept locally only.
+.scratch/

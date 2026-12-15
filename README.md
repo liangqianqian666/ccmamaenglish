@@ -1,8 +1,10 @@
 # CCmamaEnglish
 
 无屏儿童实时英语语音教练 MVP，同时是后续实时语音产品的共用底座（底座 B）。
-架构以 [`ARCHITECTURE.md`](ARCHITECTURE.md) 为唯一权威来源，实现按
-[`specs/`](specs/) 分票推进。
+架构以 [`ARCHITECTURE.md`](ARCHITECTURE.md) 为唯一权威来源，实现细节见
+[`specs/`](specs/) 与 [`docs/adr/`](docs/adr/)。
+
+> **Status**：MVP code-complete，离线测试通过；真机、5 分钟 demo 与真实 TTFT 人工验收待完成。
 
 ## 当前进度
 
@@ -277,3 +279,7 @@ samples/               # 本地生成，不进版本库
 - `verify livekit` 以“签发 token 并加入房间”验证项目凭证；Agent worker 的真实接入属票 02 验收。
 - 票 01 没有可单测的预约定 seam（spec 约定的唯一 seam 是票 02 的 `AgentProfile`），
   因此本票的验收即上述真实调用；从票 02 起按 `AgentProfile` seam 做 TDD。
+
+## 许可证
+
+本项目采用 [Apache License 2.0](LICENSE) 授权。
