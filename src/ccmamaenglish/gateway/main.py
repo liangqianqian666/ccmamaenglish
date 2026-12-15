@@ -76,6 +76,11 @@ from .usage import (
     UsageTracker,
     llm_token_totals,
 )
+from .usage_report import (
+    NoopUsageReporter,
+    UsageReporter,
+    usage_reporter_from_env,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -217,6 +222,7 @@ class GatewayAgent(Agent):
         session_context: SessionContext | None = None,
         price_table: PriceTable | None = None,
         clock: Callable[[], float] | None = None,
+        usage_reporter: UsageReporter | None = None,
     ) -> None:
         super().__init__(
             instructions=instruction.system_prompt,
@@ -276,6 +282,11 @@ class GatewayAgent(Agent):
             session_id=str(getattr(profile, "session_id", "") or ""),
             price_table=price_table,
         )
+        # Usage reporting is best-effort and exactly-once at session end.
+        self._usage_reporter: UsageReporter = (
+            usage_reporter or NoopUsageReporter()
+        )
+        self._usage_report_started = False
 
     def _session_agent_is_speaking(self) -> bool:
         return self.session.agent_state == "speaking"
@@ -512,7 +523,28 @@ class GatewayAgent(Agent):
             self._usage_record["duration_seconds"],
             self._usage_record["llm"],
         )
+        self._start_usage_report()
         return self.persist_parent_report()
+
+    def _start_usage_report(self) -> None:
+        """Send the Usage Record once, fire-and-forget, when a loop is running."""
+        if self._usage_report_started:
+            return
+        self._usage_report_started = True
+        record = self._usage_record
+        if record is None:
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        loop.create_task(self._report_usage(record))
+
+    async def _report_usage(self, record: dict[str, object]) -> None:
+        try:
+            await self._usage_reporter.report(record)
+        except Exception as error:  # noqa: BLE001 - best-effort reporting
+            logger.warning("usage report failed: %s", error)
 
     def build_usage_record(self) -> dict[str, object]:
         """Return this session's Usage Record (final once the session ended)."""
@@ -689,6 +721,7 @@ async def entrypoint(ctx: JobContext) -> None:
             latency_collector=latency,
             session_cap_seconds=context.effective_session_cap_seconds,
             session_context=context,
+            usage_reporter=usage_reporter_from_env(),
         )
         session.on("user_state_changed", agent.on_user_state_changed)
         session.on(
