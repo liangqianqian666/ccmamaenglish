@@ -18,7 +18,8 @@ Architecture is documented in [`ARCHITECTURE.md`](ARCHITECTURE.md) (Chinese). Im
 - Three-step scaffolding ladder, topic/activity pool, and long-silence handling
 - Parent report and session-state serialization
 - Silent-screen H5 client (no dialogue text on the child's screen)
-- Offline, audio/network-free test harness (453 tests)
+- Optional cloud seam: session metadata carries the child profile and caps; each session's usage record (real LLM tokens + estimated ASR/TTS cost) is reported to a private cloud backend when configured (no-op by default)
+- Offline, audio/network-free test harness
 
 ## Tech stack
 

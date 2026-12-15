@@ -243,6 +243,26 @@ Token 端点行为：每次请求签发一个 **15 分钟**、仅能加入**服�
 - [ ] 全程页面无任何对话/字幕文字；静止画面不闪烁。
 - [ ] 演示时关闭 iPhone 自动锁屏（或 Guided Access）、静音拨片关闭、音量调高。
 
+## 接入云端账号体系（可选）
+
+账号、兑换码权益、用量统计与管理后台由独立私有服务 `ccmama-cloud` 提供，不随本仓库发布；本仓库保持零账号可本地运行。接入只涉及两处接缝：
+
+- **会话上下文**：云端签发的 LiveKit 令牌把 JSON 写进房间元数据（`roomConfig.metadata`），网关启动时读取并按会话构造孩子档案（叫名字、按年龄定起始 Level）。没有元数据 = 本地模式（环境变量默认、无上限、不上报）。
+- **用量上报**：会话结束时向 `CC_CLOUD_USAGE_URL` POST 一条 Usage Record（LLM 真实 token + ASR/TTS 估算 + 估算成本 + 结束原因），用 `CC_CLOUD_USAGE_SECRET` 做 HMAC-SHA256 签名（`X-CC-Timestamp` / `X-CC-Signature`）；未配置时为空实现。
+
+会话元数据结构：
+
+```json
+{
+  "session_id": "…",
+  "account_id": "…",
+  "child": {"profile_id": "…", "name": "Mia", "age": 5, "interests": ["恐龙"]},
+  "limits": {"session_cap_seconds": 1800, "daily_remaining_seconds": 7200}
+}
+```
+
+会话纪律：Silence Auto-End 默认 90 秒无孩子说话先问一次、再 30 秒无回应告别结束（`CC_AWAY_SILENCE_SECONDS` / `CC_AWAY_GRACE_SECONDS` 可配）；到达 Session Cap（`min(30 分钟, 当日剩余)`）时温柔告别再断开；结束原因记为 `completed | away_goodbye | session_cap | error`。元数据缺字段或格式错误会安全降级，不会中断会话。
+
 ## 测试
 
 ```bash
