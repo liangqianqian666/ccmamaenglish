@@ -129,9 +129,10 @@ def _parse_child(raw: Any) -> ChildProfileInfo:
 
 
 def _optional_positive_seconds(value: Any) -> float | None:
+    """Parse a non-negative seconds limit; 0 means "no time left" (capped)."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    if value <= 0:
+    if value < 0:
         return None
     return float(value)
 

@@ -71,11 +71,11 @@
 - **Child Topic vs Seed Theme**：Child Topic 是孩子显式引入的粘性话题，颜色/大小/时间等细节不覆盖；Seed Theme 是活动池兜底主题，只在没有 Child Topic 或长时间沉默需要重抛时出现。有 Child Topic 时不得用 Seed Theme 覆盖。
 - **跟着孩子走**：prompt 明确要求先回应孩子刚说的内容、孩子换话题就跟随、不重复已经问过的问题；孩子说 "I don't know" 时给选项或示范，而不是重复追问。Level 不要求每轮命中句型，只作为用词/句长/语速的上限。
 - **防复读**：网关对同一回复按句去重，相同句子最多合成一次；所有 `guard_mode` 都生效。
-- **阈值分层**：卡壳静默 2–3s 触发支架；走开静默 ≥30s（且重抛话题无效）才收尾。避免把"思考"误判成"离开"。
+- **阈值分层**：卡壳静默 2–3s 触发支架；走开静默 ≥90s 先询问一次，再等 30s 无回应才告别收尾（Silence Auto-End，均可用环境变量覆盖）。避免把"思考"误判成"离开"。
 - **两条静默 seam**：
   - `observe_silence(时长)`：语音起始 gap / 框架 `away` 事件；只做分类、累计**真实**静默、
     记录 stuck/ladder 意图，**永不**主动说话、换话题、告别或结束会话。
-  - `on_silence(时长)`：网关 2.5s/30s 定时器专用；返回 `TurnInstruction` 时网关**总是**执行
+  - `on_silence(时长)`：网关 2.5s/90s 定时器专用（away 检查点后有 30s grace 窗口）；返回 `TurnInstruction` 时网关**总是**执行
     （说 `proactive_text`，`end_session` 时结束）。定时检查点**不计入**静默总时长。
 
 ---
@@ -146,7 +146,7 @@ Profile → 网关（指令）：
 1. **已定（票 11）——家长报告精确字段：**
    - 顶层固定五块：`session` / `metrics` / `level_change_events` / `turns` / `parent_action`；全部 JSON 可序列化，只含文本与指标，**不含音频**。
    - `session`：`session_id`、`child_id`（MVP 单孩子可配置）、`started_at`/`ended_at`（ISO8601 UTC）、`duration_seconds`、`initial_level`/`final_level`、`suggested_action`（`keep` / `suggest_downgrade`）、`suggested_level`（int | null）。
-   - `metrics`：`total_turns`、`fluent_count`、`chinese_fluent_count`、`help_request_count`、`stuck_count`、`scaffold_count`、`avg_response_latency_ms`（无样本时为 0）、`silence_total_ms`（**只累计 `observe_silence` 的真实 gap**；网关 2.5s/30s 定时检查点不计入，避免 60s 缺席报成 62.5s）、`vocab_unique`、`vocab_target_hit`、`level_change_events`。
+   - `metrics`：`total_turns`、`fluent_count`、`chinese_fluent_count`、`help_request_count`、`stuck_count`、`scaffold_count`、`avg_response_latency_ms`（无样本时为 0）、`silence_total_ms`（**只累计 `observe_silence` 的真实 gap**；网关 2.5s/90s 定时检查点不计入，避免 60s 缺席报成 62.5s）、`vocab_unique`、`vocab_target_hit`、`level_change_events`。
    - `level_change_events[]`：`at`（ISO8601）、`from`/`to`（1–5）、`reason`（`auto_upgrade` / `parent_downgrade`）。
    - `turns[]`（MVP 全量存）：`seq`、`child_text`、`child_signal`（`fluent` / `partial_success` / `help` / `stuck` / `silence`，分类器 `pending` 映射为 `silence`）、`ai_text`、`ai_mode`（`immersion` / `scaffolding`）、`ai_level`（1–5）、`is_stuck_highlight`。`ai_text` **只配对 `on_turn_end` 之后的第一条 assistant 回复**；问候/支架/重抛/告别等主动语音与额外 assistant 消息不追加到孩子轮次。
    - `parent_action`：`suggested_action`、`parent_decision`（`downgrade` / `keep` | null）、`applied_at`（ISO8601 | null）。

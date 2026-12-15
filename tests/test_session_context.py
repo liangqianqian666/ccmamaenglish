@@ -220,3 +220,19 @@ def test_effective_session_cap_takes_the_tightest_limit() -> None:
     assert session_only.effective_session_cap_seconds == 1200.0
 
     assert SessionContext().effective_session_cap_seconds is None
+
+
+def test_zero_limits_mean_immediately_capped_not_unlimited() -> None:
+    context = SessionContext.from_metadata(
+        json.dumps(
+            {
+                "limits": {
+                    "session_cap_seconds": 1800,
+                    "daily_remaining_seconds": 0,
+                }
+            }
+        )
+    )
+
+    assert context.limits.daily_remaining_seconds == 0.0
+    assert context.effective_session_cap_seconds == 0.0
