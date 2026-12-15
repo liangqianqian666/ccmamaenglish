@@ -39,3 +39,45 @@ _Avoid_: phase, mode（mode 专指 immersion / scaffolding）, bridge, lesson
 **Guard Mode**：
 网关对待老师回复的方式：原样说出、记录其 Level 适配度，或仅在离线实验中改写。
 _Avoid_: 线上约束执行
+
+## Account & Entitlement
+
+**Parent Account**：
+用手机号注册的家长账户；持有会员权益，其下的对话用量汇总到账号。
+_Avoid_: 用户, admin, 幼儿园账号
+
+**Child Profile**：
+隶属于某个 Parent Account 的孩子信息（名字、年龄、兴趣）；对话、Level 和用量都以孩子档案为单位。
+_Avoid_: 孩子账号, 学生
+
+**Entitlement**：
+账号当前可对话的资格，以到期日表示。试用和会员都折算成天数累加到同一个到期日，不做区分。
+_Avoid_: 余额, 套餐, 订阅
+
+**Trial Code**：
+兑换后给账号增加试用天数的码；一个账号可多次兑换。
+_Avoid_: 免费体验券
+
+**Membership Code**：
+兑换后给账号增加会员天数的码；可叠加顺延。
+_Avoid_: 充值余额
+
+**Recharge Code**：
+Trial Code 与 Membership Code 的统称：管理员按批次生成、线下流转的凭证，一码一次性、通用（不绑定手机号）。
+_Avoid_: 优惠券, 邀请码
+
+**Usage Record**：
+一次会话的用量明细：Parent Account、Child Profile、起止时间、对话分钟、LLM token、估算成本、结束原因。
+_Avoid_: 日志, 流水
+
+**Session Cap**：
+单次会话允许的最长时长上限。
+_Avoid_: 超时时间
+
+**Daily Cap**：
+一个账号一天内允许的对话分钟总上限；触到即视为异常并告警管理员，当天不再开新会话。
+_Avoid_: 每日额度, 限流
+
+**Silence Auto-End**：
+孩子在若干秒内没有说话时，先询问一次，仍无回应则自动结束会话。
+_Avoid_: 超时断开, 挂机检测
