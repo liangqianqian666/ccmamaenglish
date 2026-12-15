@@ -33,9 +33,11 @@ from livekit.agents import (
 )
 from livekit.agents import stt as agents_stt
 from livekit.agents import tts as agents_tts
+from livekit.agents.metrics.usage import AgentSessionUsage
 from livekit.agents.voice import ConversationItemAddedEvent
 from livekit.agents.voice.events import (
     AgentFalseInterruptionEvent,
+    SessionUsageUpdatedEvent,
     UserStateChangedEvent,
 )
 from livekit.agents.voice.turn import TurnHandlingOptions
@@ -65,6 +67,15 @@ from .constraints import (
 from .metrics import DEFAULT_WINDOW_TURNS, TARGET_TTFT_MS, TurnLatencyCollector
 from .session_context import SessionContext
 from .silence import SilenceScheduler, SilenceTracker
+from .usage import (
+    END_AWAY_GOODBYE,
+    END_COMPLETED,
+    END_ERROR,
+    END_SESSION_CAP,
+    PriceTable,
+    UsageTracker,
+    llm_token_totals,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -203,6 +214,9 @@ class GatewayAgent(Agent):
         sleep: Callable[[float], Awaitable[None]] | None = None,
         latency_collector: TurnLatencyCollector | None = None,
         session_cap_seconds: float | None = None,
+        session_context: SessionContext | None = None,
+        price_table: PriceTable | None = None,
+        clock: Callable[[], float] | None = None,
     ) -> None:
         super().__init__(
             instructions=instruction.system_prompt,
@@ -250,6 +264,18 @@ class GatewayAgent(Agent):
         # mode (no session context) passes ``None`` and never ends by duration.
         self._session_cap_seconds = session_cap_seconds
         self._cap_task: asyncio.Task[None] | None = None
+        # Usage Record: real LLM tokens plus estimated ASR/TTS cost, built once
+        # at session end. The clock is injectable so tests stay deterministic.
+        self._clock = clock or time.time
+        self._context = session_context or SessionContext()
+        self._end_reason = END_COMPLETED
+        self._usage_record: dict[str, object] | None = None
+        self._usage = UsageTracker(
+            context=self._context,
+            started_at=self._clock(),
+            session_id=str(getattr(profile, "session_id", "") or ""),
+            price_table=price_table,
+        )
 
     def _session_agent_is_speaking(self) -> bool:
         return self.session.agent_state == "speaking"
@@ -261,8 +287,13 @@ class GatewayAgent(Agent):
     async def on_enter(self) -> None:
         """Speak the profile's opening greeting after the session starts."""
         if self._instruction.proactive_text:
-            await self._speaker(self._instruction.proactive_text)
+            await self._say_proactive(self._instruction.proactive_text)
         self._start_session_cap_watch()
+
+    async def _say_proactive(self, text: str) -> None:
+        """Speak fixed proactive text and count its TTS characters."""
+        self._usage.record_tts_characters(len(text))
+        await self._speaker(text)
 
     def _start_session_cap_watch(self) -> None:
         """Arm the one-shot Session Cap deadline when the session starts."""
@@ -299,7 +330,7 @@ class GatewayAgent(Agent):
             return
         if not instruction.end_session:
             instruction = replace(instruction, end_session=True)
-        await self._apply_and_react(instruction)
+        await self._apply_and_react(instruction, end_reason=END_SESSION_CAP)
 
     def _cancel_session_cap_watch(self) -> None:
         task = self._cap_task
@@ -329,10 +360,11 @@ class GatewayAgent(Agent):
         if transcript:
             ended_at = self._silence.speech_ended_at
             if ended_at is None:
-                ended_at = time.time()
+                ended_at = self._clock()
             started_at = self._silence.speech_started_at
             if started_at is None:
                 started_at = ended_at
+            self._usage.record_child_speech(ended_at - started_at)
             self._profile.on_utterance(
                 Utterance(
                     transcript=transcript,
@@ -392,6 +424,7 @@ class GatewayAgent(Agent):
         if isinstance(item, llm.ChatMessage) and item.role == "assistant":
             text = (item.text_content or "").strip()
             if text:
+                self._usage.record_tts_characters(len(text))
                 self._profile.on_assistant_utterance(text)
 
         if self._latency is not None:
@@ -437,34 +470,66 @@ class GatewayAgent(Agent):
         """Ask the profile, then apply and speak any proactive instruction."""
         instruction = self._profile.on_silence(duration)
         if instruction is not None:
-            await self._apply_and_react(instruction)
+            await self._apply_and_react(instruction, end_reason=END_AWAY_GOODBYE)
 
-    async def _apply_and_react(self, instruction: TurnInstruction) -> None:
+    async def _apply_and_react(
+        self, instruction: TurnInstruction, *, end_reason: str = END_COMPLETED
+    ) -> None:
         """Apply an instruction first, then speak and optionally end."""
         if self._session_ending:
             return
         await self.apply_instruction(instruction)
         if instruction.proactive_text:
-            await self._speaker(instruction.proactive_text)
+            await self._say_proactive(instruction.proactive_text)
         if instruction.end_session:
             self._session_ending = True
+            self._end_reason = end_reason
             self._cancel_session_cap_watch()
             self.end_profile_session()
             await self._request_session_end()
 
-    def end_profile_session(self) -> dict[str, object] | None:
+    def end_profile_session(self, *, end_reason: str | None = None) -> dict[str, object] | None:
         """Notify the profile exactly once, then build and persist the report.
 
         The report is an optional profile capability: a profile without
         ``build_parent_report`` (such as the seam stub) still ends normally,
-        and no report is invented for it.
+        and no report is invented for it. The Usage Record is finalized once
+        here as well.
         """
         if self._profile_ended:
             return None
+        if end_reason is not None:
+            self._end_reason = end_reason
         self._profile_ended = True
         self._cancel_session_cap_watch()
         self._profile.on_session_end()
+        self._usage.mark_ended(self._clock(), self._end_reason)
+        self._usage_record = self._usage.build()
+        logger.info(
+            "usage record: session=%s reason=%s duration=%.1fs tokens=%s",
+            self._usage_record["session_id"],
+            self._usage_record["end_reason"],
+            self._usage_record["duration_seconds"],
+            self._usage_record["llm"],
+        )
         return self.persist_parent_report()
+
+    def build_usage_record(self) -> dict[str, object]:
+        """Return this session's Usage Record (final once the session ended)."""
+        if self._usage_record is not None:
+            return self._usage_record
+        return self._usage.build()
+
+    def record_session_usage(self, usage: AgentSessionUsage) -> None:
+        """Store the cumulative LLM token totals from a session usage snapshot."""
+        prompt, completion = llm_token_totals(usage.model_usage)
+        self._usage.record_llm_tokens(
+            prompt_tokens=prompt, completion_tokens=completion
+        )
+
+    def on_session_usage(self, event: SessionUsageUpdatedEvent) -> None:
+        """Feed the framework's cumulative session usage into the record."""
+        self.record_session_usage(event.usage)
 
     def persist_parent_report(self) -> dict[str, object] | None:
         """Build and store the parent report once, if the profile supports it.
@@ -593,6 +658,8 @@ async def entrypoint(ctx: JobContext) -> None:
     http_session = new_http_session()
     engine_cache = TtsEngineCache(_engine_factory(http_session))
     resources = SessionResources(engine_cache, http_session)
+    agent: GatewayAgent | None = None
+    session: AgentSession[None] | None = None
     try:
         await ctx.connect()
         # Room metadata carries the cloud session context (account, child
@@ -601,7 +668,7 @@ async def entrypoint(ctx: JobContext) -> None:
         profile = load_profile(child=context.child)
         instruction = profile.on_session_start()
         llm_model = _make_llm()
-        session: AgentSession[None] = AgentSession(
+        session = AgentSession[None](
             stt=_make_stt(http_session),
             llm=llm_model,
             tts=engine_cache.get(instruction.voice),
@@ -621,15 +688,20 @@ async def entrypoint(ctx: JobContext) -> None:
             rewriter=LLMSentenceRewriter(llm_model),
             latency_collector=latency,
             session_cap_seconds=context.effective_session_cap_seconds,
+            session_context=context,
         )
         session.on("user_state_changed", agent.on_user_state_changed)
         session.on(
             "agent_false_interruption", agent.on_agent_false_interruption
         )
         session.on("conversation_item_added", agent.on_conversation_item)
+        session.on("session_usage_updated", agent.on_session_usage)
 
         async def on_shutdown() -> None:
             try:
+                # Capture the final cumulative LLM usage snapshot before the
+                # session closes, then finalize exactly once.
+                agent.record_session_usage(session.usage)
                 # The agent may already have ended the profile after a goodbye;
                 # this guarded call keeps the two shutdown paths from firing it
                 # twice.
@@ -654,6 +726,13 @@ async def entrypoint(ctx: JobContext) -> None:
             instruction.voice.voice_id,
         )
     except Exception:
+        try:
+            if agent is not None:
+                if session is not None:
+                    agent.record_session_usage(session.usage)
+                agent.end_profile_session(end_reason=END_ERROR)
+        except Exception:  # noqa: BLE001 - never mask the original error
+            logger.exception("failed to finalize usage after session error")
         await resources.close_resources()
         raise
 

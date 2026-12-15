@@ -1,0 +1,163 @@
+"""Per-session Usage Record: real LLM tokens plus estimated ASR/TTS cost.
+
+LLM tokens are real (the Aliyun plugin returns DashScope usage and the
+framework aggregates it into ``AgentSessionUsage``). ASR audio seconds and TTS
+characters are estimates from data the gateway already has: child speech
+timestamps and the text actually sent for synthesis. The estimated cost is
+computed from a configurable price table and clearly marked as an estimate.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from typing import Any
+
+from .._util import env_float
+from .session_context import SessionContext
+
+END_COMPLETED = "completed"
+END_AWAY_GOODBYE = "away_goodbye"
+END_SESSION_CAP = "session_cap"
+END_ERROR = "error"
+
+PRICE_LLM_INPUT_ENV = "CC_PRICE_LLM_INPUT_PER_1K"
+PRICE_LLM_OUTPUT_ENV = "CC_PRICE_LLM_OUTPUT_PER_1K"
+PRICE_ASR_ENV = "CC_PRICE_ASR_PER_SECOND"
+PRICE_TTS_ENV = "CC_PRICE_TTS_PER_CHARACTER"
+
+DEFAULT_LLM_INPUT_PER_1K_CNY = 0.0008
+DEFAULT_LLM_OUTPUT_PER_1K_CNY = 0.002
+DEFAULT_ASR_PER_SECOND_CNY = 0.00018
+DEFAULT_TTS_PER_CHARACTER_CNY = 0.0001
+
+
+@dataclass(frozen=True)
+class PriceTable:
+    """Configurable unit prices used only for the cost estimate (CNY)."""
+
+    llm_input_per_1k_tokens_cny: float = DEFAULT_LLM_INPUT_PER_1K_CNY
+    llm_output_per_1k_tokens_cny: float = DEFAULT_LLM_OUTPUT_PER_1K_CNY
+    asr_per_second_cny: float = DEFAULT_ASR_PER_SECOND_CNY
+    tts_per_character_cny: float = DEFAULT_TTS_PER_CHARACTER_CNY
+
+    @classmethod
+    def from_env(cls) -> PriceTable:
+        return cls(
+            llm_input_per_1k_tokens_cny=env_float(
+                PRICE_LLM_INPUT_ENV, DEFAULT_LLM_INPUT_PER_1K_CNY
+            ),
+            llm_output_per_1k_tokens_cny=env_float(
+                PRICE_LLM_OUTPUT_ENV, DEFAULT_LLM_OUTPUT_PER_1K_CNY
+            ),
+            asr_per_second_cny=env_float(
+                PRICE_ASR_ENV, DEFAULT_ASR_PER_SECOND_CNY
+            ),
+            tts_per_character_cny=env_float(
+                PRICE_TTS_ENV, DEFAULT_TTS_PER_CHARACTER_CNY
+            ),
+        )
+
+    def estimate_cost_cny(
+        self,
+        *,
+        prompt_tokens: int,
+        completion_tokens: int,
+        asr_seconds: float,
+        tts_characters: int,
+    ) -> float:
+        """Estimated session cost in CNY (not a bill; an estimate)."""
+        cost = (
+            prompt_tokens / 1000 * self.llm_input_per_1k_tokens_cny
+            + completion_tokens / 1000 * self.llm_output_per_1k_tokens_cny
+            + asr_seconds * self.asr_per_second_cny
+            + tts_characters * self.tts_per_character_cny
+        )
+        return round(cost, 6)
+
+
+def _iso_utc(timestamp: float) -> str:
+    return datetime.fromtimestamp(timestamp, tz=timezone.utc).isoformat()
+
+
+class UsageTracker:
+    """Collects one session's usage and renders the Usage Record."""
+
+    def __init__(
+        self,
+        *,
+        context: SessionContext,
+        started_at: float,
+        session_id: str = "",
+        price_table: PriceTable | None = None,
+    ) -> None:
+        self._context = context
+        self._session_id = context.session_id or session_id
+        self._started_at = started_at
+        self._price = price_table or PriceTable.from_env()
+        self._prompt_tokens = 0
+        self._completion_tokens = 0
+        self._asr_seconds = 0.0
+        self._tts_characters = 0
+        self._ended_at: float | None = None
+        self._end_reason = END_COMPLETED
+
+    def record_llm_tokens(
+        self, *, prompt_tokens: int, completion_tokens: int
+    ) -> None:
+        """Replace the totals with the cumulative LLM usage snapshot."""
+        self._prompt_tokens = max(0, int(prompt_tokens))
+        self._completion_tokens = max(0, int(completion_tokens))
+
+    def record_child_speech(self, seconds: float) -> None:
+        if seconds > 0:
+            self._asr_seconds += seconds
+
+    def record_tts_characters(self, count: int) -> None:
+        if count > 0:
+            self._tts_characters += count
+
+    def mark_ended(self, at: float, reason: str) -> None:
+        if self._ended_at is not None:
+            return
+        self._ended_at = at
+        self._end_reason = reason
+
+    def build(self) -> dict[str, object]:
+        ended_at = self._ended_at if self._ended_at is not None else self._started_at
+        duration = max(0.0, ended_at - self._started_at)
+        cost = self._price.estimate_cost_cny(
+            prompt_tokens=self._prompt_tokens,
+            completion_tokens=self._completion_tokens,
+            asr_seconds=self._asr_seconds,
+            tts_characters=self._tts_characters,
+        )
+        return {
+            "session_id": self._session_id,
+            "account_id": self._context.account_id or "",
+            "child_profile_id": self._context.child.profile_id,
+            "started_at": _iso_utc(self._started_at),
+            "ended_at": _iso_utc(ended_at),
+            "duration_seconds": round(duration, 1),
+            "conversation_seconds": round(duration, 1),
+            "end_reason": self._end_reason,
+            "llm": {
+                "prompt_tokens": self._prompt_tokens,
+                "completion_tokens": self._completion_tokens,
+            },
+            "asr_estimated_seconds": round(self._asr_seconds, 1),
+            "tts_estimated_characters": self._tts_characters,
+            "estimated_cost_cny": cost,
+        }
+
+
+def llm_token_totals(model_usage: Iterable[Any]) -> tuple[int, int]:
+    """Sum prompt/completion tokens across the LLM entries of a usage snapshot."""
+    prompt = completion = 0
+    for entry in model_usage:
+        if getattr(entry, "type", None) != "llm_usage":
+            continue
+        prompt += int(getattr(entry, "input_tokens", 0))
+        completion += int(getattr(entry, "output_tokens", 0))
+    return prompt, completion
