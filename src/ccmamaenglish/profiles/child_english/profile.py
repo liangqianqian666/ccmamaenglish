@@ -33,6 +33,7 @@ from ..._util import WORD_RE, env_int
 from ..base import (
     MAX_LEVEL,
     MIN_LEVEL,
+    ChildProfileInfo,
     ConstraintCard,
     GuardMode,
     Mode,
@@ -90,6 +91,16 @@ _GREETING_TEMPLATES: dict[int, str] = {
     3: "Hi! I'm CC Mama. How is your day?",
     4: "Hello! It's so good to chat with you today. How are you feeling?",
     5: "Hi there! It's so good to chat with you today. How is your day going?",
+}
+#: Named greetings, used when the session context supplies the child's name.
+#: Each stays inside the level's ``max_sentence_length`` word budget (the
+#: child's name is the one addition a warm hello is allowed to make).
+_NAMED_GREETING_TEMPLATES: dict[int, str] = {
+    1: "Hi, {name}!",
+    2: "Hi {name}! How are you?",
+    3: "Hi {name}! I'm CC Mama. How is your day?",
+    4: "Hello, {name}! It's so good to chat with you today. How are you feeling?",
+    5: "Hi {name}! It's so good to chat with you today. How is your day going?",
 }
 
 #: Appended to the conversation prompt: the child leads, Level is a ceiling.
@@ -176,8 +187,12 @@ _PARTIAL_SUCCESS_HINTS: dict[int, str] = {
 }
 
 
-def _resolve_age(age: int | None) -> int:
-    value = env_int(AGE_ENV) if age is None else age
+def _resolve_age(age: int | None, child_age: int | None = None) -> int:
+    if age is not None:
+        return age
+    if child_age is not None:
+        return child_age
+    value = env_int(AGE_ENV)
     return DEFAULT_AGE if value is None else value
 
 
@@ -209,15 +224,32 @@ class ChildEnglishProfile:
         mode: Mode = "immersion",
         topic_hint: str = "",
         session_id: str | None = None,
-        child_id: str = DEFAULT_CHILD_ID,
+        child_id: str | None = None,
         report_config: ReportConfig | None = None,
+        child_profile: ChildProfileInfo | None = None,
     ) -> None:
         self._book = constraint_book or load_constraint_book()
-        self._age = _resolve_age(age)
+        self._child_name = child_profile.name.strip() if child_profile else ""
+        self._interests = child_profile.interests if child_profile else ()
+        child_age = child_profile.age if child_profile else None
+        self._age = _resolve_age(age, child_age)
         # Validate age even when an override pins the level: a bad age in the
         # environment should fail loudly, not sit dormant until the override
-        # is removed.
-        age_level = self._book.level_for_age(self._age)
+        # is removed. A bad age that arrived from the session context is
+        # dropped instead: a bad field must never stop a session from starting.
+        try:
+            age_level = self._book.level_for_age(self._age)
+        except ValueError:
+            if age is None and child_age is not None:
+                logger.warning(
+                    "unsupported child age %r from session context; "
+                    "using the default age",
+                    child_age,
+                )
+                self._age = _resolve_age(None)
+                age_level = self._book.level_for_age(self._age)
+            else:
+                raise
         override = _resolve_override(initial_level_override)
         initial_level = override if override is not None else age_level
         self._initial_level = initial_level
@@ -244,7 +276,12 @@ class ChildEnglishProfile:
         self._session_ended_at: float | None = None
         self._session_ended = False
         self._session_id = session_id or uuid.uuid4().hex
-        self._child_id = child_id
+        if child_id is not None:
+            self._child_id = child_id
+        elif child_profile is not None and child_profile.profile_id:
+            self._child_id = child_profile.profile_id
+        else:
+            self._child_id = DEFAULT_CHILD_ID
         self._report_config = report_config or ReportConfig()
         # Report-only state. Assistant replies arrive as a notification and are
         # paired with the child turn they answered; latency samples are fed by
@@ -336,6 +373,16 @@ class ChildEnglishProfile:
         return self._child_id
 
     @property
+    def child_name(self) -> str:
+        """The child's name from the session context ("" in local mode)."""
+        return self._child_name
+
+    @property
+    def interests(self) -> tuple[str, ...]:
+        """Interest tags from the session context (stored for later use)."""
+        return self._interests
+
+    @property
     def initial_level(self) -> int:
         """The level the session started at, before upgrades or downgrades."""
         return self._initial_level
@@ -425,10 +472,11 @@ class ChildEnglishProfile:
     def on_silence(self, duration: float) -> TurnInstruction | None:
         """Return proactive speech for a gateway timer checkpoint.
 
-        This is only called by the gateway's 2.5s/30s timers. A thinking pause
+        This is only called by the gateway's 2.5s/90s timers. A thinking pause
         returns a gentle scaffold prompt without touching the level. An
-        away-threshold silence returns one re-prompt; a second unanswered away
-        silence returns a goodbye with ``end_session=True``. Actual silence
+        away-threshold silence returns one re-prompt (Silence Auto-End); a
+        second unanswered away checkpoint (after the grace window) returns a
+        goodbye with ``end_session=True``. Actual silence
         totals are recorded by :meth:`observe_silence`, never here. Any
         finalized child utterance resets the away/re-prompt state.
         """
@@ -678,6 +726,10 @@ class ChildEnglishProfile:
         return self._book.card(level)
 
     def _greeting_text(self, topic: str) -> str:
+        if self._child_name:
+            return _NAMED_GREETING_TEMPLATES[self.level].format(
+                name=self._child_name
+            )
         return _render(_GREETING_TEMPLATES[self.level], topic)
 
     def _scaffold_text(self) -> str:
@@ -767,23 +819,27 @@ class ChildEnglishProfile:
 
     def _warmup_prompt(self, level: int, max_words: int) -> str:
         """Prompt for hello / small talk: warm, natural, no pattern drilling."""
-        return "\n".join(
-            (
-                "You are CC Mama, a warm, playful English teacher talking "
-                "with a young child.",
-                f"You are speaking at Level {level}.",
-                "This is the warm-up: simply say hello and get to know the child.",
-                "If the child says hello or makes small talk, greet them back "
-                "warmly and naturally first.",
-                "Do not recite lesson sentences, drill grammar, or quiz the child.",
-                "Follow the child's lead: if they are telling you something, "
-                "stay with it and do not change the subject.",
-                "React to what the child actually said, then ask at most one "
-                "friendly question about their day, feelings, or what they are doing.",
-                "Use very simple English and keep each sentence to at most "
-                f"{max_words} words.",
+        lines = [
+            "You are CC Mama, a warm, playful English teacher talking "
+            "with a young child.",
+            f"You are speaking at Level {level}.",
+            "This is the warm-up: simply say hello and get to know the child.",
+            "If the child says hello or makes small talk, greet them back "
+            "warmly and naturally first.",
+            "Do not recite lesson sentences, drill grammar, or quiz the child.",
+            "Follow the child's lead: if they are telling you something, "
+            "stay with it and do not change the subject.",
+            "React to what the child actually said, then ask at most one "
+            "friendly question about their day, feelings, or what they are doing.",
+            "Use very simple English and keep each sentence to at most "
+            f"{max_words} words.",
+        ]
+        if self._child_name:
+            lines.append(
+                f"The child's name is {self._child_name}. Use their name "
+                "warmly when you greet them."
             )
-        )
+        return "\n".join(lines)
 
     def _conversation_prompt(self, level: int, max_words: int) -> str:
         """Child-led conversation with Level as a ceiling, not a target list."""
@@ -799,6 +855,11 @@ class ChildEnglishProfile:
             f"words, speaking speed {spec.speed_guidance}.",
             "Ask at most one question in a reply.",
         ]
+        if self._child_name:
+            lines.append(
+                f"The child's name is {self._child_name}. Use their name "
+                "warmly sometimes."
+            )
         if not self._topics.has_child_topic and self._topics.seed_topic:
             lines.append(
                 "If the child has no topic, gently offer today's theme: "

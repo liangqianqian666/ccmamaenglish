@@ -62,6 +62,7 @@ from .constraints import (
     SentenceRewriter,
 )
 from .metrics import DEFAULT_WINDOW_TURNS, TARGET_TTFT_MS, TurnLatencyCollector
+from .session_context import SessionContext
 from .silence import SilenceScheduler, SilenceTracker
 
 logger = logging.getLogger(__name__)
@@ -530,13 +531,17 @@ def _engine_factory(
 async def entrypoint(ctx: JobContext) -> None:
     """Start one voice session and keep it wired until the job shuts down."""
     require_env(*DASHSCOPE_VARS)
-    profile = load_profile()
-    instruction = profile.on_session_start()
 
     http_session = new_http_session()
     engine_cache = TtsEngineCache(_engine_factory(http_session))
     resources = SessionResources(engine_cache, http_session)
     try:
+        await ctx.connect()
+        # Room metadata carries the cloud session context (account, child
+        # profile, limits). No metadata means local open-source mode.
+        context = SessionContext.from_metadata(ctx.room.metadata)
+        profile = load_profile(child=context.child)
+        instruction = profile.on_session_start()
         llm_model = _make_llm()
         session: AgentSession[None] = AgentSession(
             stt=_make_stt(http_session),
@@ -574,7 +579,6 @@ async def entrypoint(ctx: JobContext) -> None:
                 await resources.close_resources()
 
         ctx.add_shutdown_callback(on_shutdown)
-        await ctx.connect()
         # CCmamaEnglish stores no session audio. The agent-side RecorderIO runs
         # its own encoder thread and has crashed natively (SIGSEGV in
         # liblivekit_ffi) on macOS when the child's audio stream starts.

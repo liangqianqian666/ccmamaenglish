@@ -13,10 +13,11 @@ another module), not editing gateway code.
 from __future__ import annotations
 
 import importlib
+import inspect
 from typing import cast
 
 from ..config import env_value
-from .base import AgentProfile
+from .base import AgentProfile, ChildProfileInfo
 
 DEFAULT_PROFILE_SPEC = (
     "ccmamaenglish.profiles.child_english:ChildEnglishProfile"
@@ -27,8 +28,25 @@ class ProfileLoadError(RuntimeError):
     """Raised when ``AGENT_PROFILE`` cannot produce an AgentProfile."""
 
 
-def load_profile(spec: str | None = None) -> AgentProfile:
-    """Instantiate the profile named by ``spec`` or ``$AGENT_PROFILE``."""
+def _accepts_child_profile(factory: object) -> bool:
+    try:
+        signature = inspect.signature(factory)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return False
+    return "child_profile" in signature.parameters
+
+
+def load_profile(
+    spec: str | None = None,
+    *,
+    child: ChildProfileInfo | None = None,
+) -> AgentProfile:
+    """Instantiate the profile named by ``spec`` or ``$AGENT_PROFILE``.
+
+    When session metadata supplies a ``child``, factories that accept a
+    ``child_profile`` keyword receive it; other profiles are constructed as
+    before.
+    """
     resolved = (
         spec
         if spec is not None
@@ -55,7 +73,10 @@ def load_profile(spec: str | None = None) -> AgentProfile:
         ) from error
 
     try:
-        profile = factory()
+        if child is not None and _accepts_child_profile(factory):
+            profile = factory(child_profile=child)
+        else:
+            profile = factory()
     except Exception as error:  # noqa: BLE001 - surface the real construction error
         raise ProfileLoadError(
             f"failed to construct {resolved!r}: {type(error).__name__}: {error}"

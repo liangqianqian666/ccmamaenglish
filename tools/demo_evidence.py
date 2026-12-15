@@ -34,6 +34,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from ccmamaenglish.profiles.base import DEFAULT_AWAY_SILENCE_SECONDS  # noqa: E402
 from ccmamaenglish.profiles.child_english import ChildEnglishProfile  # noqa: E402
 from ccmamaenglish.report_store import persist_parent_report  # noqa: E402
 from tests.support.event_source import FakeGatewayEventSource  # noqa: E402
@@ -164,8 +165,8 @@ def _run_scripted_session() -> tuple[
         # report's actual silence total.
         source.proactive_silence(3.0)
         source.observe_silence(3.0)
-        source.proactive_silence(30.0)
-        source.proactive_silence(30.0)
+        source.proactive_silence(DEFAULT_AWAY_SILENCE_SECONDS)
+        source.proactive_silence(DEFAULT_AWAY_SILENCE_SECONDS)
         source.session_end()
     finally:
         logger.removeHandler(capture)

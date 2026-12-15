@@ -140,7 +140,7 @@ class SilenceScheduler:
             return
 
     async def _away_watch(self, epoch: int) -> None:
-        """At the away threshold, re-prompt once, then arm the goodbye window."""
+        """Silence Auto-End: ask once at the away threshold, then arm goodbye."""
         try:
             await self._sleep(self._lifecycle.away_silence_seconds)
             if not self._is_current(epoch):
@@ -150,9 +150,11 @@ class SilenceScheduler:
             await self._speak(self._lifecycle.away_silence_seconds)
             if not self._is_current(epoch):
                 return
-            # Re-prompt spoken. Give the child one more full away window; a
-            # speech onset cancels this task before it can say goodbye.
-            await self._sleep(self._lifecycle.away_silence_seconds)
+            # Re-prompt spoken. Wait the shorter grace window; a speech onset
+            # cancels this task before it can say goodbye. The profile still
+            # receives the away threshold as the duration marker, so it knows
+            # this is the second unanswered away checkpoint.
+            await self._sleep(self._lifecycle.away_grace_seconds)
             if not self._is_current(epoch):
                 return
             await self._speak(self._lifecycle.away_silence_seconds)

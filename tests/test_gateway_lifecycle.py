@@ -208,7 +208,7 @@ def test_scaffold_timer_fires_once_and_speaks_without_ending() -> None:
         await _complete_turn(agent)
         await _settle()
 
-        assert sorted(sleep.pending()) == [2.5, 30.0]
+        assert sorted(sleep.pending()) == [2.5, 90.0]
         sleep.fire(2.5)
         await _settle()
 
@@ -217,7 +217,7 @@ def test_scaffold_timer_fires_once_and_speaks_without_ending() -> None:
         assert end_requester.calls == 0
         assert profile.end_count == 0
         # The scaffold checkpoint never repeats inside one silence episode.
-        assert sleep.pending() == [30.0]
+        assert sleep.pending() == [90.0]
 
     asyncio.run(run())
 
@@ -243,26 +243,68 @@ def test_away_timer_re_prompts_then_the_next_window_says_goodbye() -> None:
 
         await _complete_turn(agent)
         await _settle()
-        assert sorted(sleep.pending()) == [2.5, 30.0]
+        assert sorted(sleep.pending()) == [2.5, 90.0]
 
         sleep.fire(2.5)
         await _settle()
         assert len(speaker.spoken) == 1
         assert profile.session_ended is False
 
-        # 30s: one re-prompt, then a fresh away window is armed.
-        sleep.fire(30.0)
+        # 90s: one re-prompt, then a 30s grace window is armed.
+        sleep.fire(90.0)
         await _settle()
         assert len(speaker.spoken) == 2
         assert profile.session_ended is False
         assert end_requester.calls == 0
         assert sleep.pending() == [30.0]
 
-        # Second unanswered away window: gentle goodbye and exactly-once end.
+        # No answer within the grace window: gentle goodbye and exactly-once end.
         sleep.fire(30.0)
         await _settle()
         assert profile.session_ended is True
         assert "bye" in speaker.spoken[-1].casefold()
+        assert end_requester.calls == 1
+        assert sleep.pending() == []
+
+    asyncio.run(run())
+
+
+def test_away_grace_window_is_configurable() -> None:
+    async def run() -> None:
+        sleep = ManualSleep()
+        lifecycle = SessionLifecycleConfig(
+            scaffold_silence_seconds=2.5,
+            away_silence_seconds=90.0,
+            away_grace_seconds=10.0,
+        )
+        profile = ChildEnglishProfile(
+            initial_level_override=2,
+            lifecycle_config=lifecycle,
+            clock=lambda: 100.0,
+        )
+        speaker = Speaker()
+        end_requester = EndRequester()
+        agent = _agent(
+            profile,
+            speaker=speaker,
+            end_requester=end_requester,
+            sleep=sleep,
+            lifecycle=lifecycle,
+        )
+
+        await _complete_turn(agent)
+        await _settle()
+        assert sorted(sleep.pending()) == [2.5, 90.0]
+
+        sleep.fire(90.0)
+        await _settle()
+        assert sleep.pending() == [10.0]
+        assert profile.session_ended is False
+        assert end_requester.calls == 0
+
+        sleep.fire(10.0)
+        await _settle()
+        assert profile.session_ended is True
         assert end_requester.calls == 1
         assert sleep.pending() == []
 
@@ -288,7 +330,7 @@ def test_speech_onset_cancels_pending_timers() -> None:
 
         await _complete_turn(agent)
         await _settle()
-        assert sorted(sleep.pending()) == [2.5, 30.0]
+        assert sorted(sleep.pending()) == [2.5, 90.0]
 
         agent.on_user_state_changed(_state("listening", "speaking", at=10.0))
         await _settle()
@@ -313,7 +355,7 @@ def test_restarting_the_silence_window_does_not_duplicate_timers() -> None:
         await _complete_turn(agent)
         await _settle()
 
-        assert sorted(sleep.pending()) == [2.5, 30.0]
+        assert sorted(sleep.pending()) == [2.5, 90.0]
 
     asyncio.run(run())
 
@@ -411,7 +453,7 @@ def test_a_sixty_second_absence_reports_sixty_seconds_not_timer_checkpoints() ->
         # The 2.5s/30s checkpoints are proactive-only.
         sleep.fire(2.5)
         await _settle()
-        sleep.fire(30.0)
+        sleep.fire(90.0)
         await _settle()
 
         # The child re-engages after a real 60s gap: that is the only observed
@@ -459,7 +501,7 @@ def test_a_long_framework_gap_does_not_rotate_the_topic_or_arm_a_goodbye() -> No
         # The topic is still the original cold-start activity, not rotated.
         assert topic_after_turn == start.topic_hint
         # A later away silence starts with a re-prompt, never a goodbye.
-        reprompt = profile.on_silence(30.0)
+        reprompt = profile.on_silence(90.0)
         assert reprompt is not None and reprompt.end_session is False
         assert speaker.spoken == []
 

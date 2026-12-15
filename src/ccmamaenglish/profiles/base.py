@@ -80,6 +80,20 @@ def validate_level(level: int) -> None:
 
 
 @dataclass(frozen=True)
+class ChildProfileInfo:
+    """Child identity carried by the session context.
+
+    Empty for local mode (no session metadata): the profile then falls back to
+    its environment-variable defaults, exactly as before.
+    """
+
+    profile_id: str = ""
+    name: str = ""
+    age: int | None = None
+    interests: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
 class Utterance:
     """One finalized child utterance, as observed by the gateway.
 
@@ -132,10 +146,12 @@ class TurnInstruction:
 
 
 DEFAULT_SCAFFOLD_SILENCE_SECONDS = 2.5
-DEFAULT_AWAY_SILENCE_SECONDS = 30.0
+DEFAULT_AWAY_SILENCE_SECONDS = 90.0
+DEFAULT_AWAY_GRACE_SECONDS = 30.0
 
 SCAFFOLD_SILENCE_SECONDS_ENV = "CC_SCAFFOLD_SILENCE_SECONDS"
 AWAY_SILENCE_SECONDS_ENV = "CC_AWAY_SILENCE_SECONDS"
+AWAY_GRACE_SECONDS_ENV = "CC_AWAY_GRACE_SECONDS"
 
 
 @dataclass(frozen=True)
@@ -143,13 +159,16 @@ class SessionLifecycleConfig:
     """Thresholds shared by the profile and the gateway's silence scheduler.
 
     A thinking pause at ``scaffold_silence_seconds`` gets a gentle scaffold
-    prompt; ``away_silence_seconds`` marks a child who probably walked away.
-    The gateway starts timers at these two thresholds, so the config lives on
+    prompt; ``away_silence_seconds`` marks a child who probably walked away
+    (Silence Auto-End asks once); ``away_grace_seconds`` is how long the
+    gateway waits after that question before saying goodbye and ending.
+    The gateway starts timers at these thresholds, so the config lives on
     the seam instead of inside a concrete profile.
     """
 
     scaffold_silence_seconds: float = DEFAULT_SCAFFOLD_SILENCE_SECONDS
     away_silence_seconds: float = DEFAULT_AWAY_SILENCE_SECONDS
+    away_grace_seconds: float = DEFAULT_AWAY_GRACE_SECONDS
 
     def __post_init__(self) -> None:
         require_positive_number(
@@ -158,6 +177,7 @@ class SessionLifecycleConfig:
         require_positive_number(
             self.away_silence_seconds, "away_silence_seconds"
         )
+        require_positive_number(self.away_grace_seconds, "away_grace_seconds")
         # A thinking pause can never be classified as "away"; keeping the
         # thresholds ordered makes the lifecycle state machine unambiguous.
         if self.away_silence_seconds <= self.scaffold_silence_seconds:
@@ -175,6 +195,9 @@ class SessionLifecycleConfig:
             ),
             away_silence_seconds=env_positive_float(
                 AWAY_SILENCE_SECONDS_ENV, DEFAULT_AWAY_SILENCE_SECONDS
+            ),
+            away_grace_seconds=env_positive_float(
+                AWAY_GRACE_SECONDS_ENV, DEFAULT_AWAY_GRACE_SECONDS
             ),
         )
 

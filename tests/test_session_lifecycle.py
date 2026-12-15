@@ -30,6 +30,7 @@ _ENV_VARS = (
     "CC_LOW_CONFIDENCE_THRESHOLD",
     "CC_SCAFFOLD_SILENCE_SECONDS",
     "CC_AWAY_SILENCE_SECONDS",
+    "CC_AWAY_GRACE_SECONDS",
 )
 
 
@@ -144,7 +145,7 @@ def test_first_away_silence_re_prompts_with_a_new_activity_without_ending() -> N
     profile = ChildEnglishProfile(initial_level_override=2)
     start = profile.on_session_start()
 
-    instruction = profile.on_silence(30.0)
+    instruction = profile.on_silence(90.0)
 
     assert instruction is not None
     assert instruction.end_session is False
@@ -161,11 +162,11 @@ def test_first_away_silence_re_prompts_with_a_new_activity_without_ending() -> N
 def test_a_second_unanswered_away_silence_says_goodbye_and_ends() -> None:
     profile = ChildEnglishProfile(initial_level_override=2)
     start = profile.on_session_start()
-    first = profile.on_silence(30.0)
+    first = profile.on_silence(90.0)
     assert first is not None
     assert first.end_session is False
 
-    goodbye = profile.on_silence(30.0)
+    goodbye = profile.on_silence(90.0)
 
     assert goodbye is not None
     assert goodbye.end_session is True
@@ -181,11 +182,11 @@ def test_a_second_unanswered_away_silence_says_goodbye_and_ends() -> None:
 def test_a_child_utterance_resets_the_away_state_and_prevents_the_goodbye() -> None:
     profile = ChildEnglishProfile(initial_level_override=2)
     profile.on_session_start()
-    first = profile.on_silence(30.0)
+    first = profile.on_silence(90.0)
     assert first is not None and first.end_session is False
 
     profile.on_utterance(_utterance())
-    second = profile.on_silence(30.0)
+    second = profile.on_silence(90.0)
 
     assert second is not None
     assert second.end_session is False
@@ -238,6 +239,9 @@ def test_an_explicit_lifecycle_config_wins_over_the_environment(
         {"scaffold_silence_seconds": 40.0, "away_silence_seconds": 30.0},
         {"scaffold_silence_seconds": "2.5"},
         {"away_silence_seconds": True},
+        {"away_grace_seconds": 0.0},
+        {"away_grace_seconds": -1.0},
+        {"away_grace_seconds": "soon"},
     ],
 )
 def test_invalid_lifecycle_config_is_rejected(kwargs: dict[str, Any]) -> None:
@@ -252,6 +256,8 @@ def test_invalid_lifecycle_config_is_rejected(kwargs: dict[str, Any]) -> None:
         ("CC_SCAFFOLD_SILENCE_SECONDS", "0"),
         ("CC_AWAY_SILENCE_SECONDS", "later"),
         ("CC_AWAY_SILENCE_SECONDS", "-5"),
+        ("CC_AWAY_GRACE_SECONDS", "later"),
+        ("CC_AWAY_GRACE_SECONDS", "0"),
     ],
 )
 def test_invalid_environment_thresholds_are_rejected_clearly(
@@ -323,7 +329,7 @@ def test_timer_on_silence_checkpoints_are_not_recorded_as_silence() -> None:
     profile.on_session_start()
 
     assert profile.on_silence(2.5) is not None
-    assert profile.on_silence(30.0) is not None
+    assert profile.on_silence(90.0) is not None
 
     # Timer checkpoints are lifecycle decisions, not observed gaps.
     assert profile.silences == ()
@@ -334,9 +340,9 @@ def test_a_sixty_second_absence_reports_sixty_seconds_not_timer_checkpoints() ->
     profile = ChildEnglishProfile(initial_level_override=2)
     profile.on_session_start()
 
-    # The gateway's 2.5s/30s checkpoints are proactive-only.
+    # The gateway's 2.5s/90s checkpoints are proactive-only.
     profile.on_silence(2.5)
-    profile.on_silence(30.0)
+    profile.on_silence(90.0)
     # The actual gap is observed once, when the child re-engages.
     profile.observe_silence(60.0)
 
@@ -424,3 +430,14 @@ def test_partial_success_guidance_disappears_after_the_next_turn() -> None:
     # The one-shot hint disappears; the prompt itself may move from warm-up to
     # the bridge stage.
     assert "answered in Chinese" not in following.system_prompt
+
+
+def test_away_grace_defaults_and_environment_override(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    defaults = SessionLifecycleConfig()
+    assert defaults.away_silence_seconds == 90.0
+    assert defaults.away_grace_seconds == 30.0
+
+    monkeypatch.setenv("CC_AWAY_GRACE_SECONDS", "12.5")
+    assert SessionLifecycleConfig.from_env().away_grace_seconds == 12.5

@@ -269,7 +269,7 @@ def test_reprompt_keeps_a_child_topic_and_does_not_swap_in_a_pool_theme() -> Non
     source.session_start()
     source.speak("dinosaurs", confidence=0.9, start=1.0, end=2.0)
 
-    instruction = profile.on_silence(30.0)
+    instruction = profile.on_silence(90.0)
 
     assert instruction is not None
     assert instruction.topic_hint == "dinosaurs"
@@ -282,7 +282,7 @@ def test_reprompt_uses_a_pool_theme_only_when_no_child_topic_exists() -> None:
     profile, source = _source()
     source.session_start()
 
-    instruction = profile.on_silence(30.0)
+    instruction = profile.on_silence(90.0)
 
     assert instruction is not None
     assert instruction.topic_hint in pool_topics
