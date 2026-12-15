@@ -25,6 +25,9 @@ from ..profiles.base import ChildProfileInfo
 
 logger = logging.getLogger(__name__)
 
+#: The Session Cap hard ceiling: 30 minutes per session.
+DEFAULT_SESSION_CAP_SECONDS = 1800.0
+
 
 @dataclass(frozen=True)
 class SessionLimits:
@@ -52,6 +55,26 @@ class SessionContext:
             and self.child == ChildProfileInfo()
             and self.limits == SessionLimits()
         )
+
+    @property
+    def effective_session_cap_seconds(self) -> float | None:
+        """The tightest session cap implied by the limits (``None`` = uncapped).
+
+        ``session_cap_seconds`` is the server-provided cap; a
+        ``daily_remaining_seconds`` smaller than it tightens the session so a
+        session can never overrun the day's remaining quota.
+        """
+        caps: list[float] = []
+        if self.limits.session_cap_seconds is not None:
+            caps.append(self.limits.session_cap_seconds)
+        if self.limits.daily_remaining_seconds is not None:
+            caps.append(
+                min(
+                    DEFAULT_SESSION_CAP_SECONDS,
+                    self.limits.daily_remaining_seconds,
+                )
+            )
+        return min(caps) if caps else None
 
     @classmethod
     def from_metadata(cls, raw: str | None) -> SessionContext:

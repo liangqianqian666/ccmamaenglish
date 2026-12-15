@@ -191,3 +191,32 @@ def test_gateway_speaks_the_named_greeting_at_session_enter() -> None:
 
     assert len(spoken) == 1
     assert "Mia" in spoken[0]
+
+
+def test_effective_session_cap_takes_the_tightest_limit() -> None:
+    both = SessionContext.from_metadata(
+        _metadata(
+            limits={
+                "session_cap_seconds": 1800,
+                "daily_remaining_seconds": 600,
+            }
+        )
+    )
+    assert both.effective_session_cap_seconds == 600.0
+
+    daily_only = SessionContext.from_metadata(
+        _metadata(limits={"daily_remaining_seconds": 900})
+    )
+    assert daily_only.effective_session_cap_seconds == 900.0
+
+    daily_above_cap = SessionContext.from_metadata(
+        _metadata(limits={"daily_remaining_seconds": 5000})
+    )
+    assert daily_above_cap.effective_session_cap_seconds == 1800.0
+
+    session_only = SessionContext.from_metadata(
+        _metadata(limits={"session_cap_seconds": 1200})
+    )
+    assert session_only.effective_session_cap_seconds == 1200.0
+
+    assert SessionContext().effective_session_cap_seconds is None

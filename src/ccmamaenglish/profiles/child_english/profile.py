@@ -704,6 +704,20 @@ class ChildEnglishProfile:
         self._topics.reprompt()
         return self._instruction(NO_INTERVENTION)
 
+    def on_session_cap(self) -> TurnInstruction:
+        """The session reached its Session Cap: say goodbye and end.
+
+        Returns the same goodbye instruction the away path uses
+        (``end_session=True``); the level layer is untouched.
+        """
+        instruction = replace(
+            self._instruction(),
+            proactive_text=self._goodbye_text(),
+            end_session=True,
+        )
+        logger.info("session cap reached -> goodbye")
+        return instruction
+
     def on_session_end(self) -> None:
         """Record the end time; safe to call more than once.
 

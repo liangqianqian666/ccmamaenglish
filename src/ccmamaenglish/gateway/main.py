@@ -16,6 +16,7 @@ import asyncio
 import logging
 import time
 from collections.abc import AsyncIterable, AsyncIterator, Awaitable, Callable
+from dataclasses import replace
 
 import aiohttp
 from livekit import rtc
@@ -201,6 +202,7 @@ class GatewayAgent(Agent):
         session_lifecycle: SessionLifecycleConfig | None = None,
         sleep: Callable[[float], Awaitable[None]] | None = None,
         latency_collector: TurnLatencyCollector | None = None,
+        session_cap_seconds: float | None = None,
     ) -> None:
         super().__init__(
             instructions=instruction.system_prompt,
@@ -244,6 +246,10 @@ class GatewayAgent(Agent):
         # and the TTFT sample the latency collector already measures.
         self._latency = latency_collector
         self._report_persisted = False
+        # Session Cap: a one-shot deadline armed when the agent enters. Local
+        # mode (no session context) passes ``None`` and never ends by duration.
+        self._session_cap_seconds = session_cap_seconds
+        self._cap_task: asyncio.Task[None] | None = None
 
     def _session_agent_is_speaking(self) -> bool:
         return self.session.agent_state == "speaking"
@@ -256,6 +262,56 @@ class GatewayAgent(Agent):
         """Speak the profile's opening greeting after the session starts."""
         if self._instruction.proactive_text:
             await self._speaker(self._instruction.proactive_text)
+        self._start_session_cap_watch()
+
+    def _start_session_cap_watch(self) -> None:
+        """Arm the one-shot Session Cap deadline when the session starts."""
+        if self._session_cap_seconds is None or self._session_ending:
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        self._cap_task = loop.create_task(self._session_cap_watch())
+
+    async def _session_cap_watch(self) -> None:
+        try:
+            await self._sleep(self._session_cap_seconds)  # type: ignore[arg-type]
+            if self._session_ending or self._profile_ended:
+                return
+            await self._speak_session_cap()
+        except asyncio.CancelledError:
+            return
+
+    async def _speak_session_cap(self) -> None:
+        """Ask the profile for its goodbye, then end the session once."""
+        getter = getattr(self._profile, "on_session_cap", None)
+        instruction: TurnInstruction | None = (
+            getter() if getter is not None else None
+        )
+        if instruction is None:
+            # Profiles without the optional hook still end gracefully.
+            if self._session_ending:
+                return
+            self._session_ending = True
+            self.end_profile_session()
+            await self._request_session_end()
+            return
+        if not instruction.end_session:
+            instruction = replace(instruction, end_session=True)
+        await self._apply_and_react(instruction)
+
+    def _cancel_session_cap_watch(self) -> None:
+        task = self._cap_task
+        self._cap_task = None
+        if task is None or task.done():
+            return
+        try:
+            current = asyncio.current_task()
+        except RuntimeError:
+            current = None
+        if task is not current:
+            task.cancel()
 
     async def on_user_turn_completed(
         self, turn_ctx: llm.ChatContext, new_message: llm.ChatMessage
@@ -392,6 +448,7 @@ class GatewayAgent(Agent):
             await self._speaker(instruction.proactive_text)
         if instruction.end_session:
             self._session_ending = True
+            self._cancel_session_cap_watch()
             self.end_profile_session()
             await self._request_session_end()
 
@@ -405,6 +462,7 @@ class GatewayAgent(Agent):
         if self._profile_ended:
             return None
         self._profile_ended = True
+        self._cancel_session_cap_watch()
         self._profile.on_session_end()
         return self.persist_parent_report()
 
@@ -562,6 +620,7 @@ async def entrypoint(ctx: JobContext) -> None:
             engine_cache=engine_cache,
             rewriter=LLMSentenceRewriter(llm_model),
             latency_collector=latency,
+            session_cap_seconds=context.effective_session_cap_seconds,
         )
         session.on("user_state_changed", agent.on_user_state_changed)
         session.on(

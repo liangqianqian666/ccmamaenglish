@@ -22,6 +22,7 @@ from ccmamaenglish.profiles.base import (
     Voice,
 )
 from ccmamaenglish.profiles.child_english import ChildEnglishProfile
+from ccmamaenglish.profiles.stub import StubProfile
 from tests.support.fakes import FakeEngine
 
 
@@ -146,6 +147,7 @@ def _agent(
     end_requester: EndRequester | None = None,
     sleep: Callable[[float], Awaitable[None]] | None = None,
     lifecycle: SessionLifecycleConfig | None = None,
+    session_cap_seconds: float | None = None,
 ) -> GatewayAgent:
     return GatewayAgent(
         profile=profile,
@@ -156,6 +158,7 @@ def _agent(
         request_session_end=end_requester,
         session_lifecycle=lifecycle,
         sleep=sleep,
+        session_cap_seconds=session_cap_seconds,
     )
 
 
@@ -503,6 +506,121 @@ def test_a_long_framework_gap_does_not_rotate_the_topic_or_arm_a_goodbye() -> No
         # A later away silence starts with a re-prompt, never a goodbye.
         reprompt = profile.on_silence(90.0)
         assert reprompt is not None and reprompt.end_session is False
+        assert speaker.spoken == []
+
+    asyncio.run(run())
+
+
+def test_session_cap_says_goodbye_and_ends_once() -> None:
+    async def run() -> None:
+        sleep = ManualSleep()
+        lifecycle = SessionLifecycleConfig()
+        profile = ChildEnglishProfile(
+            initial_level_override=2,
+            lifecycle_config=lifecycle,
+            clock=lambda: 100.0,
+        )
+        speaker = Speaker()
+        end_requester = EndRequester()
+        agent = _agent(
+            profile,
+            speaker=speaker,
+            end_requester=end_requester,
+            sleep=sleep,
+            lifecycle=lifecycle,
+            session_cap_seconds=1800.0,
+        )
+
+        await agent.on_enter()
+        await _settle()
+        assert sleep.pending() == [1800.0]
+
+        sleep.fire(1800.0)
+        await _settle()
+
+        assert profile.session_ended is True
+        assert end_requester.calls == 1
+        assert "bye" in speaker.spoken[-1].casefold()
+        assert sleep.pending() == []
+
+    asyncio.run(run())
+
+
+def test_no_session_cap_timer_in_local_mode() -> None:
+    async def run() -> None:
+        sleep = ManualSleep()
+        profile = ChildEnglishProfile(
+            initial_level_override=2, clock=lambda: 100.0
+        )
+        agent = _agent(profile, speaker=Speaker(), sleep=sleep)
+
+        await agent.on_enter()
+        await _settle()
+
+        assert sleep.pending() == []
+
+    asyncio.run(run())
+
+
+def test_another_end_cancels_the_pending_session_cap_timer() -> None:
+    async def run() -> None:
+        sleep = ManualSleep()
+        lifecycle = SessionLifecycleConfig()
+        profile = ChildEnglishProfile(
+            initial_level_override=2,
+            lifecycle_config=lifecycle,
+            clock=lambda: 100.0,
+        )
+        speaker = Speaker()
+        end_requester = EndRequester()
+        agent = _agent(
+            profile,
+            speaker=speaker,
+            end_requester=end_requester,
+            sleep=sleep,
+            lifecycle=lifecycle,
+            session_cap_seconds=1800.0,
+        )
+
+        await agent.on_enter()
+        await _complete_turn(agent)
+        await _settle()
+        sleep.fire(2.5)
+        await _settle()
+        sleep.fire(90.0)
+        await _settle()
+        sleep.fire(30.0)
+        await _settle()
+        assert profile.session_ended is True
+        assert end_requester.calls == 1
+
+        assert 1800.0 not in sleep.pending()
+
+    asyncio.run(run())
+
+
+def test_session_cap_ends_gracefully_for_a_profile_without_the_hook() -> None:
+    async def run() -> None:
+        sleep = ManualSleep()
+        profile = StubProfile()
+        speaker = Speaker()
+        end_requester = EndRequester()
+        agent = _agent(
+            profile,
+            speaker=speaker,
+            end_requester=end_requester,
+            sleep=sleep,
+            session_cap_seconds=1800.0,
+        )
+
+        await agent.on_enter()
+        await _settle()
+        assert sleep.pending() == [1800.0]
+
+        sleep.fire(1800.0)
+        await _settle()
+
+        assert end_requester.calls == 1
         assert speaker.spoken == []
 
     asyncio.run(run())

@@ -441,3 +441,18 @@ def test_away_grace_defaults_and_environment_override(
 
     monkeypatch.setenv("CC_AWAY_GRACE_SECONDS", "12.5")
     assert SessionLifecycleConfig.from_env().away_grace_seconds == 12.5
+
+
+def test_session_cap_returns_a_goodbye_instruction_without_changing_level() -> None:
+    profile = ChildEnglishProfile(initial_level_override=2)
+    start = profile.on_session_start()
+
+    goodbye = profile.on_session_cap()
+
+    assert goodbye.end_session is True
+    assert "bye" in goodbye.proactive_text.casefold()
+    assert goodbye.level == start.level
+    assert goodbye.system_prompt == start.system_prompt
+    assert goodbye.voice == start.voice
+    card = profile.get_constraint_card(start.level)
+    assert len(goodbye.proactive_text.split()) <= card.max_sentence_length
