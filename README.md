@@ -1,5 +1,9 @@
 # CCmamaEnglish
 
+[![CI](https://github.com/liangqianqian666/ccmamaenglish/actions/workflows/ci.yml/badge.svg)](https://github.com/liangqianqian666/ccmamaenglish/actions/workflows/ci.yml)
+
+[English](README.en.md) | 简体中文
+
 无屏儿童实时英语语音教练 MVP，同时是后续实时语音产品的共用底座（底座 B）。
 架构以 [`ARCHITECTURE.md`](ARCHITECTURE.md) 为唯一权威来源，实现细节见
 [`specs/`](specs/) 与 [`docs/adr/`](docs/adr/)。
