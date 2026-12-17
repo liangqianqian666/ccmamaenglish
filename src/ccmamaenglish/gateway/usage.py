@@ -12,15 +12,48 @@ from __future__ import annotations
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Final, Literal, TypedDict
 
 from .._util import env_float
 from .session_context import SessionContext
 
-END_COMPLETED = "completed"
-END_AWAY_GOODBYE = "away_goodbye"
-END_SESSION_CAP = "session_cap"
-END_ERROR = "error"
+#: Why a session ended. Shared wire contract with the cloud ingestion
+#: endpoint (ccmama-cloud ``VALID_END_REASONS`` validates exactly these four).
+EndReason = Literal["completed", "away_goodbye", "session_cap", "error"]
+
+END_COMPLETED: Final[EndReason] = "completed"
+END_AWAY_GOODBYE: Final[EndReason] = "away_goodbye"
+END_SESSION_CAP: Final[EndReason] = "session_cap"
+END_ERROR: Final[EndReason] = "error"
+
+END_REASONS: tuple[EndReason, ...] = (
+    END_COMPLETED,
+    END_AWAY_GOODBYE,
+    END_SESSION_CAP,
+    END_ERROR,
+)
+
+
+class LLMUsageRecord(TypedDict):
+    prompt_tokens: int
+    completion_tokens: int
+
+
+class UsageRecord(TypedDict):
+    """The JSON-serializable per-session Usage Record (see GLOSSARY)."""
+
+    session_id: str
+    account_id: str
+    child_profile_id: str
+    started_at: str
+    ended_at: str
+    duration_seconds: float
+    conversation_seconds: float
+    end_reason: EndReason
+    llm: LLMUsageRecord
+    asr_estimated_seconds: float
+    tts_estimated_characters: int
+    estimated_cost_cny: float
 
 PRICE_LLM_INPUT_ENV = "CC_PRICE_LLM_INPUT_PER_1K"
 PRICE_LLM_OUTPUT_ENV = "CC_PRICE_LLM_OUTPUT_PER_1K"
@@ -101,7 +134,7 @@ class UsageTracker:
         self._asr_seconds = 0.0
         self._tts_characters = 0
         self._ended_at: float | None = None
-        self._end_reason = END_COMPLETED
+        self._end_reason: EndReason = END_COMPLETED
 
     def record_llm_tokens(
         self, *, prompt_tokens: int, completion_tokens: int
@@ -118,13 +151,13 @@ class UsageTracker:
         if count > 0:
             self._tts_characters += count
 
-    def mark_ended(self, at: float, reason: str) -> None:
+    def mark_ended(self, at: float, reason: EndReason) -> None:
         if self._ended_at is not None:
             return
         self._ended_at = at
         self._end_reason = reason
 
-    def build(self) -> dict[str, object]:
+    def build(self) -> UsageRecord:
         ended_at = self._ended_at if self._ended_at is not None else self._started_at
         duration = max(0.0, ended_at - self._started_at)
         cost = self._price.estimate_cost_cny(

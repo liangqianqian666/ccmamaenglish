@@ -379,3 +379,9 @@ def test_prompt_tokens_are_replaced_by_the_cumulative_snapshot() -> None:
 
     record = agent.build_usage_record()
     assert record["llm"] == {"prompt_tokens": 120, "completion_tokens": 45}
+
+
+def test_end_reason_constants_are_the_four_values_the_cloud_accepts() -> None:
+    from ccmamaenglish.gateway.usage import END_REASONS
+
+    assert END_REASONS == ("completed", "away_goodbye", "session_cap", "error")

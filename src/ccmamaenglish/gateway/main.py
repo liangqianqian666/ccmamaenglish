@@ -74,7 +74,9 @@ from .usage import (
     END_COMPLETED,
     END_ERROR,
     END_SESSION_CAP,
+    EndReason,
     PriceTable,
+    UsageRecord,
     UsageTracker,
     llm_token_totals,
 )
@@ -276,8 +278,8 @@ class GatewayAgent(Agent):
         # at session end. The clock is injectable so tests stay deterministic.
         self._clock = clock or time.time
         self._context = session_context or SessionContext()
-        self._end_reason = END_COMPLETED
-        self._usage_record: dict[str, object] | None = None
+        self._end_reason: EndReason = END_COMPLETED
+        self._usage_record: UsageRecord | None = None
         self._usage = UsageTracker(
             context=self._context,
             started_at=self._clock(),
@@ -489,7 +491,7 @@ class GatewayAgent(Agent):
             await self._apply_and_react(instruction, end_reason=END_AWAY_GOODBYE)
 
     async def _apply_and_react(
-        self, instruction: TurnInstruction, *, end_reason: str = END_COMPLETED
+        self, instruction: TurnInstruction, *, end_reason: EndReason = END_COMPLETED
     ) -> None:
         """Apply an instruction first, then speak and optionally end."""
         if self._session_ending:
@@ -503,7 +505,9 @@ class GatewayAgent(Agent):
             self.end_profile_session(end_reason=end_reason)
             await self._request_session_end()
 
-    def end_profile_session(self, *, end_reason: str | None = None) -> dict[str, object] | None:
+    def end_profile_session(
+        self, *, end_reason: EndReason | None = None
+    ) -> dict[str, object] | None:
         """Notify the profile exactly once, then build and persist the report.
 
         The report is an optional profile capability: a profile without
@@ -544,13 +548,13 @@ class GatewayAgent(Agent):
             return
         loop.create_task(self._report_usage(record))
 
-    async def _report_usage(self, record: dict[str, object]) -> None:
+    async def _report_usage(self, record: UsageRecord) -> None:
         try:
             await self._usage_reporter.report(record)
         except Exception as error:  # noqa: BLE001 - best-effort reporting
             logger.warning("usage report failed: %s", error)
 
-    def build_usage_record(self) -> dict[str, object]:
+    def build_usage_record(self) -> UsageRecord:
         """Return this session's Usage Record (final once the session ended)."""
         if self._usage_record is not None:
             return self._usage_record

@@ -16,7 +16,7 @@ import hmac
 import json
 import logging
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import Any, Protocol, runtime_checkable
 
 import aiohttp
@@ -35,13 +35,13 @@ TIMESTAMP_HEADER = "X-CC-Timestamp"
 class UsageReporter(Protocol):
     """Sends one Usage Record to the operating backend."""
 
-    async def report(self, record: dict[str, object]) -> None: ...
+    async def report(self, record: Mapping[str, object]) -> None: ...
 
 
 class NoopUsageReporter:
     """Default reporter: local open-source mode sends nothing."""
 
-    async def report(self, record: dict[str, object]) -> None:
+    async def report(self, record: Mapping[str, object]) -> None:
         return None
 
 
@@ -71,7 +71,7 @@ class HttpUsageReporter:
         self._http_session = http_session
         self._clock = clock
 
-    async def report(self, record: dict[str, object]) -> None:
+    async def report(self, record: Mapping[str, object]) -> None:
         body = json.dumps(
             record, separators=(",", ":"), sort_keys=True
         ).encode("utf-8")
