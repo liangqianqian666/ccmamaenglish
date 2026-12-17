@@ -222,6 +222,9 @@ async def check_tts() -> str:
     require_env(*DASHSCOPE_VARS)
     from livekit.plugins import aliyun
 
+    from ..gateway.aliyun_tts_compat import patch_aliyun_tts
+
+    patch_aliyun_tts()
     model = env_value("TTS_MODEL", "cosyvoice-v3-flash")
     voice = env_value("TTS_VOICE", DEFAULT_TTS_VOICE_ID)
     rate = float(env_value("TTS_RATE", "1.0"))

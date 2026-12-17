@@ -59,6 +59,7 @@ from ..profiles.base import (
 )
 from ..profiles.loader import load_profile
 from ..report_store import persist_parent_report
+from .aliyun_tts_compat import patch_aliyun_tts
 from .constraints import (
     ConstraintGuard,
     LLMSentenceRewriter,
@@ -669,6 +670,9 @@ def _make_llm() -> llm.LLM:
 def _engine_factory(
     http_session: aiohttp.ClientSession,
 ) -> Callable[[Voice], agents_tts.TTS]:
+    # Work around the Aliyun plugin's sentencizer dropping spaces, which makes
+    # CosyVoice pronounce fused words. See aliyun_tts_compat.
+    patch_aliyun_tts()
     model = env_value("TTS_MODEL", "cosyvoice-v3-flash")
 
     def create(voice: Voice) -> agents_tts.TTS:
