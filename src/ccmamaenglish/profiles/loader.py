@@ -45,7 +45,9 @@ def load_profile(
 
     When session metadata supplies a ``child``, factories that accept a
     ``child_profile`` keyword receive it; other profiles are constructed as
-    before.
+    before. The keyword is probed with ``inspect.signature``: this is the
+    documented optional-constructor seam (instance capabilities use the
+    runtime-checkable Protocols in ``profiles.base``).
     """
     resolved = (
         spec

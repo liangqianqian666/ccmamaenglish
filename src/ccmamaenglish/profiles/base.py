@@ -285,3 +285,38 @@ class AgentProfile(Protocol):
     def get_constraint_card(self, level: int) -> ConstraintCard:
         """Return the static constraint card for level 1-5."""
         ...
+
+
+# --- Optional profile capabilities -----------------------------------------
+# These are deliberately NOT part of AgentProfile: minimal profiles such as
+# StubProfile and EchoProfile must keep satisfying ``isinstance(profile,
+# AgentProfile)`` without implementing them. The gateway checks each with
+# ``isinstance(profile, <Protocol>)`` and falls back to a neutral default.
+# Factory-side support for the session's child context is declared by a
+# ``child_profile`` keyword parameter; ``load_profile`` probes that parameter
+# with ``inspect.signature`` because a callable's keyword parameters cannot be
+# checked at runtime without calling it.
+
+
+@runtime_checkable
+class SessionCapAware(Protocol):
+    """Optional: a profile that says its own goodbye at the Session Cap."""
+
+    def on_session_cap(self) -> TurnInstruction:
+        """Return the goodbye instruction; the gateway ends the session."""
+        ...
+
+
+@runtime_checkable
+class SessionIdentity(Protocol):
+    """Optional: exposes the session identifier used in the Usage Record."""
+
+    @property
+    def session_id(self) -> str: ...
+
+
+@runtime_checkable
+class ParentReportAware(Protocol):
+    """Optional: builds the parent report when the session ends."""
+
+    def build_parent_report(self) -> dict[str, object]: ...

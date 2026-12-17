@@ -115,6 +115,11 @@ Profile → 网关（指令）：
 ```
 
 - **原则**：网关只依赖 `AgentProfile` 抽象接口，**永不 import 具体业务类**；换 Profile = 换一个实现该接口的模块 + 一份配置，网关零改动。
+- **可选能力 Protocol**（`profiles/base.py`，**不并入 `AgentProfile`**，保持 Stub/Echo 的 `isinstance` 兼容）：
+  - `SessionCapAware.on_session_cap()`：Session Cap 到时返回告别指令；未实现则网关静默结束（`end_reason=session_cap`）。
+  - `SessionIdentity.session_id`：会话标识，写入 Usage Record / 报告。
+  - `ParentReportAware.build_parent_report()`：会话结束生成家长报告。
+  - 构造期接收孩子上下文：工厂函数声明 `child_profile` 关键字参数即生效，`load_profile` 用 `inspect.signature` 探测（可调用对象的关键字参数无法在运行时安全探测，故保留签名检查并在此写明约定）。
 - Profile 状态**可序列化**（JSON），供家长报告 / 后台同步。
 
 ---

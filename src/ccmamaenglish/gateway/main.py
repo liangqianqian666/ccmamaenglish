@@ -53,6 +53,9 @@ from ..config import (
 )
 from ..profiles.base import (
     AgentProfile,
+    ParentReportAware,
+    SessionCapAware,
+    SessionIdentity,
     SessionLifecycleConfig,
     TurnInstruction,
     Utterance,
@@ -280,10 +283,13 @@ class GatewayAgent(Agent):
         self._context = session_context or SessionContext()
         self._end_reason: EndReason = END_COMPLETED
         self._usage_record: UsageRecord | None = None
+        session_id = (
+            profile.session_id if isinstance(profile, SessionIdentity) else ""
+        )
         self._usage = UsageTracker(
             context=self._context,
             started_at=self._clock(),
-            session_id=str(getattr(profile, "session_id", "") or ""),
+            session_id=str(session_id or ""),
             price_table=price_table,
         )
         # Usage reporting is best-effort and exactly-once at session end.
@@ -336,9 +342,10 @@ class GatewayAgent(Agent):
 
     async def _speak_session_cap(self) -> None:
         """Ask the profile for its goodbye, then end the session once."""
-        getter = getattr(self._profile, "on_session_cap", None)
         instruction: TurnInstruction | None = (
-            getter() if getter is not None else None
+            self._profile.on_session_cap()
+            if isinstance(self._profile, SessionCapAware)
+            else None
         )
         if instruction is None:
             # Profiles without the optional hook still end gracefully, with no
@@ -580,11 +587,10 @@ class GatewayAgent(Agent):
         """
         if self._report_persisted:
             return None
-        builder = getattr(self._profile, "build_parent_report", None)
-        if builder is None:
+        if not isinstance(self._profile, ParentReportAware):
             return None
         self._report_persisted = True
-        report: dict[str, object] = builder()
+        report = self._profile.build_parent_report()
         persist_parent_report(report)
         return report
 

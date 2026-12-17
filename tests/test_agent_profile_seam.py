@@ -67,3 +67,25 @@ def test_stub_profile_instruction_follows_configuration() -> None:
     assert second_instruction.mode == "scaffolding"
     assert second_instruction.topic_hint == "fruits"
     assert first_instruction != second_instruction
+
+
+def test_optional_capabilities_are_separate_from_the_agent_profile_protocol() -> None:
+    from ccmamaenglish.profiles.base import (
+        AgentProfile,
+        ParentReportAware,
+        SessionCapAware,
+        SessionIdentity,
+    )
+    from ccmamaenglish.profiles.child_english import ChildEnglishProfile
+
+    full = ChildEnglishProfile(initial_level_override=2)
+    assert isinstance(full, AgentProfile)
+    assert isinstance(full, SessionCapAware)
+    assert isinstance(full, SessionIdentity)
+    assert isinstance(full, ParentReportAware)
+
+    stub = StubProfile()
+    assert isinstance(stub, AgentProfile)
+    assert not isinstance(stub, SessionCapAware)
+    assert not isinstance(stub, SessionIdentity)
+    assert not isinstance(stub, ParentReportAware)
