@@ -661,6 +661,48 @@ class GatewayAgent(Agent):
         self._tts = self._engine_cache.get(self._instruction.voice)
 
 
+#: How long the worker waits for room metadata that lands just after connect.
+ROOM_METADATA_WAIT_SECONDS = 1.0
+
+
+async def wait_for_room_metadata(
+    room: object, *, timeout: float = ROOM_METADATA_WAIT_SECONDS
+) -> str:
+    """Return the room metadata, waiting briefly for the post-connect update.
+
+    With some clients (the JS SDK among them) the agent's join response can
+    arrive before the room metadata; the metadata then lands via the
+    ``room_metadata_changed`` event shortly after connect. Missing metadata
+    (local open-source mode) simply times out and returns an empty string.
+    """
+    metadata = getattr(room, "metadata", "") or ""
+    if metadata:
+        return metadata
+    loop = asyncio.get_running_loop()
+    future: asyncio.Future[str] = loop.create_future()
+
+    def _on_changed(old_metadata: str, new_metadata: str) -> None:
+        logger.info(
+            "room metadata changed: %d -> %d bytes",
+            len(old_metadata or ""),
+            len(new_metadata or ""),
+        )
+        if new_metadata and not future.done():
+            future.set_result(new_metadata)
+
+    room.on("room_metadata_changed", _on_changed)  # type: ignore[attr-defined]
+    try:
+        current = getattr(room, "metadata", "") or ""
+        if current:
+            return current
+        try:
+            return await asyncio.wait_for(future, timeout=timeout)
+        except asyncio.TimeoutError:
+            return getattr(room, "metadata", "") or ""
+    finally:
+        room.off("room_metadata_changed", _on_changed)  # type: ignore[attr-defined]
+
+
 def finalize_closed_session(
     agent: GatewayAgent,
     usage: AgentSessionUsage | None,
@@ -726,21 +768,14 @@ async def entrypoint(ctx: JobContext) -> None:
     session: AgentSession[None] | None = None
     try:
         await ctx.connect()
-
-        def _on_room_metadata_changed(old_metadata: str, new_metadata: str) -> None:
-            logger.info(
-                "room metadata changed: %d -> %d bytes",
-                len(old_metadata or ""),
-                len(new_metadata or ""),
-            )
-
-        ctx.room.on("room_metadata_changed", _on_room_metadata_changed)
         logger.info(
             "room metadata at connect: %d bytes", len(ctx.room.metadata or "")
         )
+        # Room metadata can arrive slightly after connect; wait briefly for it.
+        raw_metadata = await wait_for_room_metadata(ctx.room)
         # Room metadata carries the cloud session context (account, child
         # profile, limits). No metadata means local open-source mode.
-        context = SessionContext.from_metadata(ctx.room.metadata)
+        context = SessionContext.from_metadata(raw_metadata)
         profile = load_profile(child=context.child)
         instruction = profile.on_session_start()
         llm_model = _make_llm()
