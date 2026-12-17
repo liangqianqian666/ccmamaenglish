@@ -499,9 +499,8 @@ class GatewayAgent(Agent):
             await self._say_proactive(instruction.proactive_text)
         if instruction.end_session:
             self._session_ending = True
-            self._end_reason = end_reason
             self._cancel_session_cap_watch()
-            self.end_profile_session()
+            self.end_profile_session(end_reason=end_reason)
             await self._request_session_end()
 
     def end_profile_session(self, *, end_reason: str | None = None) -> dict[str, object] | None:

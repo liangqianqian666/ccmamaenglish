@@ -848,11 +848,7 @@ class ChildEnglishProfile:
             "Use very simple English and keep each sentence to at most "
             f"{max_words} words.",
         ]
-        if self._child_name:
-            lines.append(
-                f"The child's name is {self._child_name}. Use their name "
-                "warmly when you greet them."
-            )
+        self._append_child_name_hint(lines, when="warmly when you greet them")
         return "\n".join(lines)
 
     def _conversation_prompt(self, level: int, max_words: int) -> str:
@@ -869,17 +865,21 @@ class ChildEnglishProfile:
             f"words, speaking speed {spec.speed_guidance}.",
             "Ask at most one question in a reply.",
         ]
-        if self._child_name:
-            lines.append(
-                f"The child's name is {self._child_name}. Use their name "
-                "warmly sometimes."
-            )
+        self._append_child_name_hint(lines, when="warmly sometimes")
         if not self._topics.has_child_topic and self._topics.seed_topic:
             lines.append(
                 "If the child has no topic, gently offer today's theme: "
                 f"{self._topics.seed_topic}."
             )
         return "\n".join(lines)
+
+    def _append_child_name_hint(self, lines: list[str], *, when: str) -> None:
+        """Add the active-child name hint shared by both prompt stages."""
+        if self._child_name:
+            lines.append(
+                f"The child's name is {self._child_name}. "
+                f"Use their name {when}."
+            )
 
 
 def _is_small_talk(transcript: str) -> bool:
