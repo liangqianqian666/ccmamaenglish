@@ -726,6 +726,18 @@ async def entrypoint(ctx: JobContext) -> None:
     session: AgentSession[None] | None = None
     try:
         await ctx.connect()
+
+        def _on_room_metadata_changed(old_metadata: str, new_metadata: str) -> None:
+            logger.info(
+                "room metadata changed: %d -> %d bytes",
+                len(old_metadata or ""),
+                len(new_metadata or ""),
+            )
+
+        ctx.room.on("room_metadata_changed", _on_room_metadata_changed)
+        logger.info(
+            "room metadata at connect: %d bytes", len(ctx.room.metadata or "")
+        )
         # Room metadata carries the cloud session context (account, child
         # profile, limits). No metadata means local open-source mode.
         context = SessionContext.from_metadata(ctx.room.metadata)
