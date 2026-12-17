@@ -13,7 +13,11 @@ import json
 
 import pytest
 
-from ccmamaenglish.gateway.main import GatewayAgent, TtsEngineCache
+from ccmamaenglish.gateway.main import (
+    GatewayAgent,
+    TtsEngineCache,
+    finalize_closed_session,
+)
 from ccmamaenglish.gateway.session_context import SessionContext
 from ccmamaenglish.gateway.usage_report import (
     SIGNATURE_HEADER,
@@ -223,3 +227,47 @@ def test_session_end_without_a_running_loop_does_not_crash() -> None:
 
     assert agent.build_usage_record()["end_reason"] == "completed"
     assert reporter.records == []
+
+
+def test_closed_session_reports_usage_and_requests_job_shutdown() -> None:
+    async def run() -> None:
+        reporter = RecordingReporter()
+        profile = StubProfile()
+        agent = _agent(profile, reporter, context=_context())
+        shutdown_calls: list[str] = []
+
+        finalize_closed_session(
+            agent,
+            None,
+            request_job_shutdown=lambda: shutdown_calls.append("shutdown"),
+        )
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+
+        assert shutdown_calls == ["shutdown"]
+        assert len(reporter.records) == 1
+        assert reporter.records[0]["session_id"] == "sess-1"
+
+    asyncio.run(run())
+
+
+def test_agent_initiated_end_does_not_request_job_shutdown_twice() -> None:
+    async def run() -> None:
+        reporter = RecordingReporter()
+        profile = StubProfile()
+        agent = _agent(profile, reporter, context=_context())
+        # Simulate the agent's own end path having already started.
+        agent._session_ending = True  # noqa: SLF001 - white-box for this guard
+        shutdown_calls: list[str] = []
+
+        finalize_closed_session(
+            agent,
+            None,
+            request_job_shutdown=lambda: shutdown_calls.append("shutdown"),
+        )
+        await asyncio.sleep(0)
+
+        assert shutdown_calls == []
+        assert len(reporter.records) == 1
+
+    asyncio.run(run())

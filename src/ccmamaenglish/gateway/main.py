@@ -37,6 +37,7 @@ from livekit.agents.metrics.usage import AgentSessionUsage
 from livekit.agents.voice import ConversationItemAddedEvent
 from livekit.agents.voice.events import (
     AgentFalseInterruptionEvent,
+    CloseEvent,
     SessionUsageUpdatedEvent,
     UserStateChangedEvent,
 )
@@ -295,6 +296,11 @@ class GatewayAgent(Agent):
     @property
     def current_instruction(self) -> TurnInstruction:
         return self._instruction
+
+    @property
+    def session_ending(self) -> bool:
+        """True once the agent itself has started ending the session."""
+        return self._session_ending
 
     async def on_enter(self) -> None:
         """Speak the profile's opening greeting after the session starts."""
@@ -655,6 +661,28 @@ class GatewayAgent(Agent):
         self._tts = self._engine_cache.get(self._instruction.voice)
 
 
+def finalize_closed_session(
+    agent: GatewayAgent,
+    usage: AgentSessionUsage | None,
+    *,
+    request_job_shutdown: Callable[[], None],
+) -> None:
+    """Finalize usage when the session closes on its own (e.g. participant left).
+
+    A participant disconnect closes the AgentSession but does not run the job
+    shutdown callback, so the Usage Record would never be reported. Finalizing
+    here is idempotent; when the agent was not already ending the session we
+    also ask the job to shut down so the worker is released.
+    """
+    try:
+        if usage is not None:
+            agent.record_session_usage(usage)
+        agent.end_profile_session()
+    finally:
+        if not agent.session_ending:
+            request_job_shutdown()
+
+
 def _make_stt(http_session: aiohttp.ClientSession) -> agents_stt.STT:
     return aliyun.STT(
         language=env_value("ASR_LANGUAGE", "en"),
@@ -733,6 +761,17 @@ async def entrypoint(ctx: JobContext) -> None:
         )
         session.on("conversation_item_added", agent.on_conversation_item)
         session.on("session_usage_updated", agent.on_session_usage)
+
+        def on_session_close(event: CloseEvent) -> None:
+            finalize_closed_session(
+                agent,
+                session.usage,
+                request_job_shutdown=lambda: ctx.shutdown(
+                    reason="session_closed"
+                ),
+            )
+
+        session.on("close", on_session_close)
 
         async def on_shutdown() -> None:
             try:
