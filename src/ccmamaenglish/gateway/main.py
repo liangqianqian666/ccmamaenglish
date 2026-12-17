@@ -339,14 +339,12 @@ class GatewayAgent(Agent):
             getter() if getter is not None else None
         )
         if instruction is None:
-            # Profiles without the optional hook still end gracefully.
-            if self._session_ending:
-                return
-            self._session_ending = True
-            self.end_profile_session()
-            await self._request_session_end()
-            return
-        if not instruction.end_session:
+            # Profiles without the optional hook still end gracefully, with no
+            # spoken goodbye but the same end_reason as profiles that have one.
+            instruction = replace(
+                self._instruction, proactive_text="", end_session=True
+            )
+        elif not instruction.end_session:
             instruction = replace(instruction, end_session=True)
         await self._apply_and_react(instruction, end_reason=END_SESSION_CAP)
 

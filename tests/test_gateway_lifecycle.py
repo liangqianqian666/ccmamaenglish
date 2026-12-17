@@ -622,5 +622,6 @@ def test_session_cap_ends_gracefully_for_a_profile_without_the_hook() -> None:
 
         assert end_requester.calls == 1
         assert speaker.spoken == []
+        assert agent.build_usage_record()["end_reason"] == "session_cap"
 
     asyncio.run(run())
