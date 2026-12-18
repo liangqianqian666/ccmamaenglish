@@ -1,0 +1,12 @@
+#!/bin/sh
+# Same checks as CI (.github/workflows/ci.yml), before every commit.
+set -e
+if [ -x .venv/bin/pytest ]; then
+  PYTEST=.venv/bin/pytest
+  MYPY=.venv/bin/mypy
+else
+  PYTEST=pytest
+  MYPY=mypy
+fi
+"$PYTEST" -q
+"$MYPY" src

@@ -12,10 +12,10 @@
 
 孩子 H5 屏一级界面直接放家长监督控件：
 
-- **顶部一排**：`当前难度` + **难度+ / 难度-** + **退出聊天**。Level 改由家长手动 ±1（L1–L5 封底封顶），去掉自动升级；每次调整记为 `level_change_event(kind=parent_adjust)`。
+- **顶部一排**：`当前难度` + **难度+ / 难度-** + **退出聊天**（仅当页面从上一页跳入、有 `document.referrer` 时显示；扫码独立打开时隐藏）。Level 改由家长手动 ±1（L1–L5 封底封顶），去掉自动升级；每次调整记为 `level_change_event(kind=parent_adjust)`。
 - **中间**：开始/暂停大按钮 + 静止画面。
 - **下半屏**：转写滚动区（默认显示，带「隐藏文本 / 显示文本」开关，每次会话重置），自动滚动列表，成对显示「孩子原话（Transcript）+ AI 回复」，不生成翻译；家长上滑翻历史、滑回底部恢复自动滚动。
-- **退出聊天**：AI 先说一句温柔告别，再断开连接，`end_reason=parent_exit`。
+- **退出聊天**：AI 先说一句温柔告别，再断开连接，`end_reason=parent_exit`；agent 离开房间即回到开始状态，有上一页时 `history.back()` 回去。
 
 难度调整与「退出」通过 LiveKit 数据通道（H5 → 网关）送达；网关把「孩子原话 / AI 回复 / 当前难度」通过同一通道下发给 H5。报告删除事后降级建议（`suggested_action` / `suggested_level` / `parent_action`），保留 `metrics` 与 `level_change_events`。
 
@@ -24,7 +24,7 @@
 ### 家长 —— 主屏监督区
 
 1. 作为家长，我想要打开页面就看到中间的开始按钮和静止画面，以便孩子照常使用。
-2. 作为家长，我想要当前难度、难度±、退出聊天直接摆在屏幕顶部一级界面，以便不用翻菜单。
+2. 作为家长，我想要当前难度、难度± 直接摆在屏幕顶部一级界面（退出聊天仅从上一页跳入时显示），以便不用翻菜单。
 3. 作为家长，我想要识别文本在屏幕下半屏的滚动控件里直接可见，以便随时看识别对不对。
 4. 作为家长，我想要转写区有一个「隐藏文本 / 显示文本」小开关，以便需要时能一键收起。
 
@@ -95,10 +95,11 @@
 
 ### H5（`web/h5/index.html`）
 
-- 一级界面：顶部 `#topbar`（当前难度数字、难度− / 难度+、退出聊天）、中间开始/暂停按钮、下半屏 `#transcript-area`（`height: 50vh` 转写滚动区 + 「隐藏文本 / 显示文本」开关）；没有「家长」入口和隐藏面板。
+- 一级界面：顶部 `#topbar`（当前难度数字、难度− / 难度+、退出聊天——`#exit-chat` 带 `hidden`，仅 `document.referrer` 有值时显示）、中间开始/暂停按钮、下半屏 `#transcript-area`（`height: 50vh` 转写滚动区 + 「隐藏文本 / 显示文本」开关）；没有「家长」入口和隐藏面板。
 - 转写区默认显示；列表行用 `textContent` 渲染（不用 `innerHTML`）；自动滚到底，用户上滑离开底部后暂停自动滚动、回到底部恢复；隐藏时区域收起。
+- `RoomEvent.ParticipantDisconnected`（agent 离开房间）→ 断开并回到开始状态；点过退出且 `document.referrer` 有值时 `history.back()`。
 - 数据收发使用 `room.on(RoomEvent.DataReceived, ...)` 与 `room.localParticipant.publishData(encoded, { reliable: true, topic: 'cc-parent' })`；`topic` 不符或 JSON 解析失败则忽略。
-- token：`tools/h5_demo.py` 里 `can_publish_data=True`（媒体源仍只允许 microphone）。
+- token：`tools/h5_demo.py` 里 `can_publish_data=True`（媒体源仍只允许 microphone）；每次 `/token` 请求签发一个新房间（每次开始/刷新都派发新 agent 会话）。
 
 ### 工具与文档
 

@@ -2,7 +2,7 @@
 
 目标：一条连续、可给面试官看的 5 分钟录像，展示低延迟实时对话、家长监督区手动调难度（ADR-0004/0005）、
 三级支架、保守打断、父子屏分离、AgentProfile seam 现场换插件，以及家长报告。
-**产品孩子屏一级界面显示当前难度、退出聊天与下半屏转写滚动区（可一键隐藏）；字幕只在录像后期叠加。**
+**产品孩子屏一级界面显示当前难度、难度± 与下半屏转写滚动区（可一键隐藏）；退出聊天仅当从家长端页面跳入（有来路）时显示；字幕只在录像后期叠加。**
 
 > 本页是执行手册。代码/文档部分已交付；录像、真机、字幕压制与真实 TTFT 数据
 > 仍由 Sisi 人工完成。未达标就如实记录，不掩饰。
@@ -53,15 +53,34 @@ export CC_H5_GATE=cc-demo
 CC_H5_PORT=8000 .venv/bin/python tools/h5_demo.py
 ```
 
+启动成功应看到 `serving .../web/h5/index.html at http://127.0.0.1:8000 (fresh room per /token request)`。
+每次 `/token` 请求签发一个新房间，所以退出后再次点开始、或刷新页面，都会开一个干净的新会话。
+
 **终端 C：HTTPS 隧道 + 二维码：**
 
 ```bash
 # 二选一：Cloudflare Quick Tunnel 或 Tailscale Serve
 cloudflared tunnel --url http://localhost:8000
 # 或： tailscale serve --bg localhost:8000
+```
 
+遇到 `quick tunnel provisioning failed with status 429`（免费 quick tunnel 被限流）时换
+`npx --yes localtunnel --port 8000`，它会打印 `your url is: https://<name>.loca.lt`。手机第一次
+打开会出现「Tunnel Password」页面：密码是**本机公网 IP**（`curl -s https://loca.lt/mytunnelpassword`），
+手机需与电脑在同一 Wi-Fi。
+
+二维码：
+
+```bash
 brew install qrencode
-qrencode -t ANSIUTF8 "https://<tunnel-host>/?k=cc-demo"
+qrencode -o /tmp/cc-qr.png "https://<tunnel-host>/?k=cc-demo" && open /tmp/cc-qr.png
+```
+
+`brew install` 卡在自动更新时可改用已装好的 Python：
+
+```bash
+.venv/bin/pip install qrcode pillow
+.venv/bin/python -c "import qrcode; qrcode.make('https://<tunnel-host>/?k=cc-demo').save('/tmp/cc-qr.png')" && open /tmp/cc-qr.png
 ```
 
 备选客户端：不扫码时可用 LiveKit Agents Playground 连同一个 worker；效果等价，
@@ -196,7 +215,8 @@ cat "$HOME/ccmamaenglish-demo-evidence/parent-report-live.json" | .venv/bin/pyth
 - [ ] 录像中至少一次家长手动调难度（`level parent_adjust`）、至少一次三级支架（能看到逐级介入）。
 - [ ] TTFT / 首响延迟在录像中可展示，达到 <800 ms 或如实写明实际值。
 - [ ] 现场换成 `EchoProfile`，网关零改动仍跑通。
-- [ ] 录像已加字幕；孩子屏一级界面的监督控件（当前难度 / 难度± / 退出 / 转写滚动区 + 隐藏开关）正常。
+- [ ] 录像已加字幕；孩子屏一级界面的监督控件（当前难度 / 难度± / 转写滚动区 + 隐藏开关）正常；
+      从家长端页面跳入时（有来路）顶部出现「退出聊天」，扫码独立打开时隐藏。
 - [ ] 留存本次真实演示的家长报告 JSON
       （`~/ccmamaenglish-demo-evidence/parent-report-live.json`）。
 - [ ] 真机（H5 / Playground）麦克风、出声、打断与长静默体验已确认。
