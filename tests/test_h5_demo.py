@@ -162,37 +162,10 @@ class _VisibleText(HTMLParser):
             self.texts.append(data.strip())
 
 
-def test_page_defaults_to_silent_with_the_parent_panel_and_transcript_hidden() -> None:
-    html = page_html()
-
-    assert 'id="parent-entry"' in html
-    assert 'id="parent-panel" hidden' in html
-    assert 'id="transcript" hidden' in html
-    # Rendered text is inserted with textContent, never innerHTML.
-    assert "innerHTML" not in html
-
-
-def test_page_body_shows_only_parent_panel_chrome_when_idle() -> None:
-    collector = _VisibleText()
-    collector.feed(page_html())
-
-    assert set(collector.texts) <= {
-        "家长",
-        "当前难度",
-        "-",
-        "难度−",
-        "难度＋",
-        "显示识别文本",
-        "退出聊天",
-    }
-
-
-def test_page_has_the_parent_panel_controls() -> None:
+def test_page_puts_level_transcript_and_exit_on_the_main_screen() -> None:
     html = page_html()
 
     for control in (
-        "parent-entry",
-        "parent-panel",
         "level",
         "level-down",
         "level-up",
@@ -201,6 +174,28 @@ def test_page_has_the_parent_panel_controls() -> None:
         "transcript",
     ):
         assert f'id="{control}"' in html, f"page is missing the {control!r} control"
+    # Nothing is hidden behind a parent menu any more.
+    assert 'id="parent-panel"' not in html
+    assert 'id="parent-entry"' not in html
+    # The transcript scroll area sits in the lower half and starts visible.
+    assert "height:50vh" in html
+    assert 'id="transcript" hidden' not in html
+    # Rendered text is inserted with textContent, never innerHTML.
+    assert "innerHTML" not in html
+
+
+def test_page_body_shows_only_control_chrome_when_idle() -> None:
+    collector = _VisibleText()
+    collector.feed(page_html())
+
+    assert set(collector.texts) <= {
+        "当前难度",
+        "-",
+        "难度−",
+        "难度＋",
+        "退出聊天",
+        "隐藏文本",
+    }
 
 
 def test_page_wires_the_parent_data_channel() -> None:

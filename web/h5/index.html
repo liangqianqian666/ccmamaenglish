@@ -8,10 +8,20 @@
 <title>CC</title>
 <style>
   html,body{height:100%;margin:0;overflow:hidden;background:#f7e8c8}
-  body{display:grid;place-items:center;-webkit-user-select:none;user-select:none;
+  body{display:flex;flex-direction:column;-webkit-user-select:none;user-select:none;
        touch-action:manipulation;-webkit-tap-highlight-color:transparent}
   .scene{position:fixed;inset:0;width:100%;height:100%;pointer-events:none}
-  #btn{position:relative;z-index:1;width:34vmin;height:34vmin;border:0;border-radius:50%;
+  /* Top row: current level, level ±, exit chat (Parent Panel, first level). */
+  #topbar{position:relative;z-index:2;flex:none;display:flex;align-items:center;
+       justify-content:center;gap:8px;flex-wrap:wrap;
+       padding:max(10px,env(safe-area-inset-top)) 12px 6px;color:#5a4632;font-size:14px}
+  .panel-level{margin-right:4px}
+  #topbar button{border:0;border-radius:10px;padding:8px 12px;background:rgba(255,255,255,.78);
+       color:#5a4632;font:inherit;font-size:14px;cursor:pointer;
+       box-shadow:0 2px 8px rgba(90,70,50,.14)}
+  #topbar button:disabled{opacity:.45}
+  #stage{position:relative;z-index:1;flex:1 1 auto;min-height:0;display:grid;place-items:center}
+  #btn{width:34vmin;height:34vmin;border:0;border-radius:50%;
        background:rgba(255,255,255,.78);color:#5a4632;
        box-shadow:0 10px 30px rgba(90,70,50,.18),inset 0 0 0 1px rgba(255,255,255,.6);
        display:grid;place-items:center;cursor:pointer}
@@ -20,32 +30,26 @@
   #btn .pause{display:none}
   #btn[data-state="playing"] .play{display:none}
   #btn[data-state="playing"] .pause{display:block}
-  /* Audio elements stay in the DOM but are invisible and non-interactive. */
-  .audio-sink{position:fixed;left:0;top:0;width:1px;height:1px;opacity:0;pointer-events:none}
-  /* Parent Panel: hidden by default so the child screen stays silent. */
-  #parent-entry{position:fixed;z-index:2;top:max(12px,env(safe-area-inset-top));
-       right:max(12px,env(safe-area-inset-right));border:0;border-radius:999px;
-       padding:8px 14px;background:rgba(255,255,255,.72);color:#5a4632;
-       font:inherit;font-size:14px;box-shadow:0 2px 8px rgba(90,70,50,.15);cursor:pointer}
-  #parent-panel{position:fixed;z-index:2;top:calc(max(12px,env(safe-area-inset-top)) + 46px);
-       right:max(12px,env(safe-area-inset-right));width:min(320px,calc(100vw - 24px));
-       max-height:70vh;display:flex;flex-direction:column;gap:10px;padding:12px;
-       border-radius:16px;background:rgba(255,255,255,.94);color:#5a4632;
-       box-shadow:0 10px 30px rgba(90,70,50,.22);font-size:14px}
-  #parent-panel[hidden]{display:none}
-  .panel-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-  .panel-level{margin-right:auto}
-  .panel-row button{border:0;border-radius:10px;padding:8px 12px;background:#f0e2c4;
-       color:#5a4632;font:inherit;cursor:pointer}
-  .panel-row button:disabled{opacity:.45}
-  #transcript{overflow-y:auto;max-height:40vh;display:flex;flex-direction:column;gap:6px;
-       -webkit-overflow-scrolling:touch}
+  /* Lower half: the scrolling transcript, visible by default. */
+  #transcript-area{position:relative;z-index:2;flex:none;height:50vh;display:flex;
+       flex-direction:column;gap:6px;padding:0 12px max(10px,env(safe-area-inset-bottom))}
+  #transcript-area.collapsed{height:auto}
+  #transcript-head{display:flex;justify-content:flex-end}
+  #toggle-transcript{border:0;border-radius:999px;padding:6px 12px;
+       background:rgba(255,255,255,.72);color:#5a4632;font:inherit;font-size:12px;
+       cursor:pointer;box-shadow:0 2px 8px rgba(90,70,50,.15)}
+  #transcript{flex:1 1 auto;min-height:0;overflow-y:auto;display:flex;flex-direction:column;
+       gap:6px;-webkit-overflow-scrolling:touch;padding:8px;border-radius:14px;
+       background:rgba(255,255,255,.82);color:#5a4632;font-size:14px;
+       box-shadow:0 6px 20px rgba(90,70,50,.14)}
   #transcript[hidden]{display:none}
   .line{display:flex;gap:6px;line-height:1.35}
   .who{flex:none;font-weight:600;opacity:.75}
   .line.child .who{color:#3f6b3a}
   .line.assistant .who{color:#8a5a1f}
   .line-text{word-break:break-word}
+  /* Audio elements stay in the DOM but are invisible and non-interactive. */
+  .audio-sink{position:fixed;left:0;top:0;width:1px;height:1px;opacity:0;pointer-events:none}
 </style>
 </head>
 <body>
@@ -58,29 +62,30 @@
   <circle cx="78" cy="62" r="2" fill="#ffffff" opacity=".6"/>
 </svg>
 
-<button id="btn" data-state="paused" aria-label="开始">
-  <svg class="play" viewBox="0 0 100 100" aria-hidden="true">
-    <path d="M34 22 L78 50 L34 78 Z" fill="currentColor"/>
-  </svg>
-  <svg class="pause" viewBox="0 0 100 100" aria-hidden="true">
-    <rect x="30" y="24" width="14" height="52" rx="4" fill="currentColor"/>
-    <rect x="56" y="24" width="14" height="52" rx="4" fill="currentColor"/>
-  </svg>
-</button>
+<header id="topbar">
+  <span class="panel-level">当前难度 <strong id="level">-</strong></span>
+  <button id="level-down" type="button" aria-label="难度减">难度−</button>
+  <button id="level-up" type="button" aria-label="难度加">难度＋</button>
+  <button id="exit-chat" type="button">退出聊天</button>
+</header>
 
-<button id="parent-entry" type="button" aria-label="家长" aria-expanded="false"
-        aria-controls="parent-panel">家长</button>
-<section id="parent-panel" hidden aria-label="家长面板">
-  <div class="panel-row">
-    <span class="panel-level">当前难度 <strong id="level">-</strong></span>
-    <button id="level-down" type="button" aria-label="难度减">难度−</button>
-    <button id="level-up" type="button" aria-label="难度加">难度＋</button>
+<main id="stage">
+  <button id="btn" data-state="paused" aria-label="开始">
+    <svg class="play" viewBox="0 0 100 100" aria-hidden="true">
+      <path d="M34 22 L78 50 L34 78 Z" fill="currentColor"/>
+    </svg>
+    <svg class="pause" viewBox="0 0 100 100" aria-hidden="true">
+      <rect x="30" y="24" width="14" height="52" rx="4" fill="currentColor"/>
+      <rect x="56" y="24" width="14" height="52" rx="4" fill="currentColor"/>
+    </svg>
+  </button>
+</main>
+
+<section id="transcript-area">
+  <div id="transcript-head">
+    <button id="toggle-transcript" type="button" aria-pressed="true">隐藏文本</button>
   </div>
-  <div class="panel-row">
-    <button id="toggle-transcript" type="button" aria-pressed="false">显示识别文本</button>
-    <button id="exit-chat" type="button">退出聊天</button>
-  </div>
-  <div id="transcript" hidden role="log" aria-live="polite" aria-label="识别文本"></div>
+  <div id="transcript" role="log" aria-live="polite" aria-label="识别文本"></div>
 </section>
 
 <!-- livekit-client is pinned to 2.24.1; the SRI hash matches that exact umd.js. -->
@@ -97,16 +102,15 @@
   sink.setAttribute('aria-hidden', 'true');
   document.body.appendChild(sink);
 
-  // Parent Panel (ADR-0005). Hidden until the parent opens it: the child
-  // screen's default experience stays silent.
-  const parentEntry = document.getElementById('parent-entry');
-  const parentPanel = document.getElementById('parent-panel');
+  // Parent supervision controls live at the first level of the screen: the
+  // top bar (level and exit) and the lower-half transcript scroll area.
   const levelEl = document.getElementById('level');
   const levelDown = document.getElementById('level-down');
   const levelUp = document.getElementById('level-up');
-  const toggleTranscript = document.getElementById('toggle-transcript');
   const exitChat = document.getElementById('exit-chat');
+  const transcriptArea = document.getElementById('transcript-area');
   const transcriptEl = document.getElementById('transcript');
+  const toggleTranscript = document.getElementById('toggle-transcript');
   const encoder = new TextEncoder();
   let autoScroll = true;
 
@@ -127,7 +131,7 @@
         await connectAndStart();
       }
     } catch (err) {
-      // No visible error text: this screen stays silent. Keep the start state.
+      // No visible error text on the child control: log and keep the start state.
       console.error('audio session error', err);
       await end();
     } finally {
@@ -148,12 +152,13 @@
     levelUp.disabled = level >= 5;
   }
 
-  // Each session starts from a collapsed, empty panel.
-  function resetParentPanel() {
+  // Each session starts from a clean transcript, shown again.
+  function resetTranscript() {
     transcriptEl.replaceChildren();
-    transcriptEl.hidden = true;
-    toggleTranscript.textContent = '显示识别文本';
-    toggleTranscript.setAttribute('aria-pressed', 'false');
+    transcriptEl.hidden = false;
+    transcriptArea.classList.remove('collapsed');
+    toggleTranscript.textContent = '隐藏文本';
+    toggleTranscript.setAttribute('aria-pressed', 'true');
     autoScroll = true;
     levelEl.textContent = '-';
     levelDown.disabled = false;
@@ -194,12 +199,6 @@
     );
   }
 
-  parentEntry.addEventListener('click', () => {
-    const open = parentPanel.hidden;
-    parentPanel.hidden = !open;
-    parentEntry.setAttribute('aria-expanded', open ? 'true' : 'false');
-  });
-
   levelDown.addEventListener('click', () => {
     sendParentCommand({ type: 'parent.level_adjust', delta: -1 });
   });
@@ -215,7 +214,8 @@
   toggleTranscript.addEventListener('click', () => {
     const show = transcriptEl.hidden;
     transcriptEl.hidden = !show;
-    toggleTranscript.textContent = show ? '隐藏识别文本' : '显示识别文本';
+    transcriptArea.classList.toggle('collapsed', !show);
+    toggleTranscript.textContent = show ? '隐藏文本' : '显示文本';
     toggleTranscript.setAttribute('aria-pressed', show ? 'true' : 'false');
     if (show) {
       autoScroll = true;
@@ -266,7 +266,7 @@
   }
 
   async function connectAndStart() {
-    resetParentPanel();
+    resetTranscript();
     room = new Room({
       adaptiveStream: false,
       dynacast: false,
