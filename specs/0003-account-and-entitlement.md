@@ -93,7 +93,7 @@ CCmamaEnglish 目前是一个无账号的本地 demo：任何人只要能拿到 
 - **Parent Account**：手机号（唯一）+ 密码（加盐哈希，绝不明文）；一个账号下可建最多 3 个 Child Profile。
 - **Child Profile**：名字（必填）、年龄（必填，决定起始 Level）、兴趣标签（选填、预置标签 + 自由填写）；一个账号内独立。
 - **Entitlement**：每个账号一个到期时间戳。所有兑换都是“向到期时间加天数”：从当前到期日（若已过期则从现在）顺延。Trial Code +2 天、Membership Code +30 天。试用与会员不做区分展示，家长只看到“可用至 X 月 X 日”。
-- **Recharge Code**：随机高熵码，一码一次性、通用（不绑手机号）；按批次生成、记录批次、码类型、增加天数、生成时间、兑换者、兑换时间；兑换过即失效。Trial Code 允许同一账号多次兑换不同码；Membership Code 可叠加。
+- **Recharge Code**：随机高熵码，一码一次性、通用（不绑手机号）；按批次生成、记录批次、码类型、增加天数、生成时间、可选过期时间（未设置则永久有效）、兑换者、兑换时间；兑换过即失效，过期后不可兑换。Trial Code 允许同一账号多次兑换不同码；Membership Code 可叠加。
 - **Usage Record**：见下文数据结构。
 - **Session Cap** 30 分钟；**Daily Cap** 120 分钟（按本地日界）；**Silence Auto-End**：无孩子说话 90 秒 → 询问一次；再 30 秒无回应 → 告别并结束。
 - **告警**：只在后台记录 + 可选邮件；不阻断正常使用。
@@ -149,7 +149,7 @@ CCmamaEnglish 目前是一个无账号的本地 demo：任何人只要能拿到 
 - **数据表**（概念结构）：
   - `accounts`：id、phone（唯一）、password_hash、created_at、deleted_at。
   - `children`：id、account_id、name、age、interests（JSON）、created_at。
-  - `codes`：id、code（唯一、高熵）、kind（trial|membership）、days、batch_id、created_at、redeemed_by_account_id（可空）、redeemed_at（可空）。
+  - `codes`：id、code（唯一、高熵）、kind（trial|membership）、days、batch_id、created_at、redeemed_by_account_id（可空）、redeemed_at（可空）、expires_at（可空，空=永久有效）。
   - `usage_records`：session_id（唯一）、account_id、child_profile_id、started_at、ended_at、duration_seconds、conversation_seconds、end_reason、prompt_tokens、completion_tokens、asr_estimated_seconds、tts_estimated_characters、estimated_cost_cny、created_at。
   - `alerts`：id、kind、account_id（可空）、session_id（可空）、message、details（JSON）、created_at、acknowledged_at。
   - `admin_users`：单管理员、密码哈希。
