@@ -226,8 +226,9 @@ brew install qrencode
 qrencode -t ANSIUTF8 "https://<tunnel-host>/?k=<CC_H5_GATE>"
 ```
 
-Token 端点行为：每次请求签发一个 **15 分钟**、仅能加入**服务启动时生成的那一个房间**、
-`can_publish_sources=["microphone"]`、可订阅但不可发数据的 token。房间和 identity 全部由服务端
+Token 端点行为：每次请求签发一个 **15 分钟**、加入一个**新生成的房间**（每次 `/token` 都换房间名，
+这样每次开始/刷新都会派发新的 agent 会话）、`can_publish_sources=["microphone"]`、
+`can_publish_data=True`（家长监督区的数据通道）的 token。房间和 identity 全部由服务端
 生成，客户端传 `room` / `identity` 参数会被忽略，也不返回 CORS 头。设置 `CC_H5_GATE` 后，
 `/token` 必须带匹配的 `?k=`（共享口令，不是账号体系；Demo 结束请关闭隧道）。可选变量：
 `CC_H5_HOST`（默认 `127.0.0.1`）、`CC_H5_PORT`（默认 `8000`）、`CC_H5_CERT` / `CC_H5_KEY`（同时
@@ -240,7 +241,12 @@ Token 端点行为：每次请求签发一个 **15 分钟**、仅能加入**服�
 - [ ] 开始后橙色麦克风指示出现，能听到 AI 回复；若首声无声，再点一次开始（resume 会在手势内
       重新调用 `room.startAudio()`）。
 - [ ] 暂停后麦克风指示熄灭、AI 本地静音；再开始可继续同一段会话。
-- [ ] 全程页面无任何对话/字幕文字；静止画面不闪烁。
+- [ ] 顶部一排「当前难度 / 难度− / 难度＋」，下半屏转写滚动区实时出现「孩子 / CC」对照；
+      难度± 生效并在网关日志留下 `level parent_adjust: X -> Y`。
+- [ ] 转写区右上角「隐藏文本 / 显示文本」开关可收起/恢复滚动区。
+- [ ] 从家长端页面跳入时（有 `document.referrer`）顶部出现「退出聊天」，点后 AI 告别、断开并回到上一页；
+      扫码独立打开时该按钮不显示。
+- [ ] 静止画面不闪烁。
 - [ ] 演示时关闭 iPhone 自动锁屏（或 Guided Access）、静音拨片关闭、音量调高。
 
 ## 接入云端账号体系（可选）
