@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""Minimal silent-screen demo server: static H5 page plus a fixed-room token.
+"""Minimal silent-screen demo server: static H5 page plus a per-session token.
 
 The child page is a single dependency-free HTML file served same-origin with
 ``/token``. The token endpoint never accepts a room, identity, or grants from
-the client: it mints a short-lived, microphone-only, join-only token for one
-room generated when the server starts. See ``README.md`` ("H5 孩子端").
+the client: it mints a short-lived, microphone-only, join-only token for a
+fresh server-generated room on every request. A new room means LiveKit Cloud
+dispatches a fresh agent job, so tapping 开始 again (after 退出聊天 or a page
+reload) starts a clean session. See ``README.md`` ("H5 孩子端").
 """
 
 from __future__ import annotations
@@ -28,6 +30,7 @@ from ccmamaenglish.config import LIVEKIT_VARS, MissingEnvError, load_env_file
 ROOT = Path(__file__).resolve().parents[1] / "web" / "h5"
 PAGE = ROOT / "index.html"
 TOKEN_TTL = datetime.timedelta(minutes=15)
+ROOM_PREFIX = "cc-demo-"
 
 
 @dataclass(frozen=True)
@@ -37,7 +40,6 @@ class H5Config:
     livekit_url: str
     api_key: str
     api_secret: str
-    room: str
     gate: str = ""
 
     @classmethod
@@ -51,13 +53,17 @@ class H5Config:
             livekit_url=source["LIVEKIT_URL"],
             api_key=source["LIVEKIT_API_KEY"],
             api_secret=source["LIVEKIT_API_SECRET"],
-            room=f"cc-demo-{secrets.token_hex(3)}",
             gate=source.get("CC_H5_GATE", ""),
         )
 
 
-def mint_join_token(config: H5Config) -> str:
-    """Sign a 15-minute, mic-only, join-only token for the configured room.
+def new_room() -> str:
+    """A fresh server-chosen room name; each token request gets its own room."""
+    return f"{ROOM_PREFIX}{secrets.token_hex(3)}"
+
+
+def mint_join_token(config: H5Config, *, room: str | None = None) -> str:
+    """Sign a 15-minute, mic-only, join-only token for a fresh room.
 
     Data publishing is allowed so the Parent Panel can send its commands
     (``parent.level_adjust`` / ``parent.exit``) over the data channel; the
@@ -71,7 +77,7 @@ def mint_join_token(config: H5Config) -> str:
         .with_grants(
             api.VideoGrants(
                 room_join=True,
-                room=config.room,
+                room=room or new_room(),
                 can_publish=True,
                 can_subscribe=True,
                 can_publish_data=True,
@@ -142,7 +148,7 @@ def main() -> None:
         server.socket = context.wrap_socket(server.socket, server_side=True)
         scheme = "https"
 
-    print(f"serving {PAGE} at {scheme}://{host}:{port} (room {config.room})")
+    print(f"serving {PAGE} at {scheme}://{host}:{port} (fresh room per /token request)")
     if config.gate:
         print("gate enabled: append ?k=<CC_H5_GATE> to the QR URL")
     server.serve_forever()

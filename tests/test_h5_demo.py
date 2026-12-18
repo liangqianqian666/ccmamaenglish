@@ -46,15 +46,25 @@ def fake_config() -> h5_demo.H5Config:
     return h5_demo.H5Config.from_env(FAKE_ENV)
 
 
-def test_minted_token_joins_exactly_one_server_generated_room() -> None:
+def test_minted_token_joins_a_server_generated_room() -> None:
     config = fake_config()
 
     claims = claims_of(h5_demo.mint_join_token(config))
 
     assert claims["video"]["roomJoin"] is True
-    assert claims["video"]["room"] == config.room
-    assert config.room.startswith("cc-demo-")
+    assert claims["video"]["room"].startswith("cc-demo-")
     assert claims["iss"] == "testkey"
+
+
+def test_each_token_request_gets_a_fresh_room_so_livekit_dispatches_a_new_agent() -> None:
+    config = fake_config()
+
+    first = claims_of(h5_demo.mint_join_token(config))
+    second = claims_of(h5_demo.mint_join_token(config))
+
+    assert first["video"]["room"].startswith("cc-demo-")
+    assert second["video"]["room"].startswith("cc-demo-")
+    assert first["video"]["room"] != second["video"]["room"]
 
 
 def test_minted_token_is_mic_only_and_may_publish_parent_data() -> None:
@@ -177,6 +187,10 @@ def test_page_puts_level_transcript_and_exit_on_the_main_screen() -> None:
     # Nothing is hidden behind a parent menu any more.
     assert 'id="parent-panel"' not in html
     assert 'id="parent-entry"' not in html
+    # 退出聊天 needs a previous page to return to; standalone (no referrer) it
+    # stays hidden.
+    assert 'id="exit-chat" type="button" hidden' in html
+    assert "document.referrer" in html
     # The transcript scroll area sits in the lower half and starts visible.
     assert "height:50vh" in html
     assert 'id="transcript" hidden' not in html
@@ -269,7 +283,7 @@ def test_server_serves_the_single_page_at_the_root(server: tuple[h5_demo.H5Confi
     assert body == h5_demo.PAGE.read_bytes()
 
 
-def test_token_endpoint_returns_url_and_a_token_for_the_fixed_room(
+def test_token_endpoint_returns_url_and_a_token_for_a_server_generated_room(
     server: tuple[h5_demo.H5Config, ThreadingHTTPServer],
 ) -> None:
     config, httpd = server
@@ -280,7 +294,18 @@ def test_token_endpoint_returns_url_and_a_token_for_the_fixed_room(
     assert status == 200
     assert headers["cache-control"] == "no-store"
     assert payload["url"] == config.livekit_url
-    assert claims_of(payload["token"])["video"]["room"] == config.room
+    assert claims_of(payload["token"])["video"]["room"].startswith("cc-demo-")
+
+
+def test_token_endpoint_gets_a_fresh_room_on_every_request(
+    server: tuple[h5_demo.H5Config, ThreadingHTTPServer],
+) -> None:
+    _, httpd = server
+
+    first = claims_of(json.loads(fetch(httpd, "/token")[2])["token"])
+    second = claims_of(json.loads(fetch(httpd, "/token")[2])["token"])
+
+    assert first["video"]["room"] != second["video"]["room"]
 
 
 def test_token_endpoint_ignores_client_supplied_room_and_identity(
@@ -292,7 +317,8 @@ def test_token_endpoint_ignores_client_supplied_room_and_identity(
 
     assert status == 200
     claims = claims_of(json.loads(body)["token"])
-    assert claims["video"]["room"] == config.room
+    assert claims["video"]["room"] != "evil"
+    assert claims["video"]["room"].startswith("cc-demo-")
     assert claims["sub"] != "mallory"
     assert claims["sub"].startswith("child-")
 
@@ -302,7 +328,6 @@ def test_token_endpoint_enforces_the_optional_gate() -> None:
         livekit_url=FAKE_ENV["LIVEKIT_URL"],
         api_key=FAKE_ENV["LIVEKIT_API_KEY"],
         api_secret=FAKE_SECRET,
-        room="cc-demo-gate",
         gate="sekrit",
     )
     httpd = h5_demo.make_server(config, "127.0.0.1", 0)
