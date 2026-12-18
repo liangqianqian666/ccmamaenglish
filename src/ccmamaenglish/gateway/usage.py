@@ -18,18 +18,23 @@ from .._util import env_float
 from .session_context import SessionContext
 
 #: Why a session ended. Shared wire contract with the cloud ingestion
-#: endpoint (ccmama-cloud ``VALID_END_REASONS`` validates exactly these four).
-EndReason = Literal["completed", "away_goodbye", "session_cap", "error"]
+#: endpoint (ccmama-cloud ``VALID_END_REASONS`` validates exactly these five;
+#: the private repo adds ``parent_exit`` alongside this change).
+EndReason = Literal[
+    "completed", "away_goodbye", "session_cap", "parent_exit", "error"
+]
 
 END_COMPLETED: Final[EndReason] = "completed"
 END_AWAY_GOODBYE: Final[EndReason] = "away_goodbye"
 END_SESSION_CAP: Final[EndReason] = "session_cap"
+END_PARENT_EXIT: Final[EndReason] = "parent_exit"
 END_ERROR: Final[EndReason] = "error"
 
 END_REASONS: tuple[EndReason, ...] = (
     END_COMPLETED,
     END_AWAY_GOODBYE,
     END_SESSION_CAP,
+    END_PARENT_EXIT,
     END_ERROR,
 )
 

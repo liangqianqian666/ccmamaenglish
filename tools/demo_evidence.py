@@ -4,8 +4,8 @@
 This tool is deliberately **not** a live run. It drives ``ChildEnglishProfile``
 through the same fake event source the component tests use, with a synthetic
 clock and no audio, network, ASR, LLM, or TTS. It proves the profile-side state
-machine can produce an auto-upgrade and scaffolding evidence, and writes a
-valid parent-report JSON.
+machine can produce a parent level change and scaffolding evidence, and writes
+a valid parent-report JSON.
 
 TTFT / latency is *not* fabricated. The parent report shows
 ``avg_response_latency_ms = 0`` because no gateway latency sample was supplied;
@@ -117,7 +117,7 @@ def _run_scripted_session() -> tuple[
     logger.setLevel(logging.INFO)
     try:
         source.session_start()
-        # Child-led, out-of-pool topic; two fluent turns auto-upgrade L2 -> L3.
+        # Child-led, out-of-pool topic; fluent turns no longer auto-upgrade.
         _speak(
             source,
             profile,
@@ -134,6 +134,8 @@ def _run_scripted_session() -> tuple[
             end=_at(4.0),
             ai_text="Wow! A big dinosaur.",
         )
+        # The Parent Panel raises the level by hand (ADR-0004): L2 -> L3.
+        profile.on_parent_level_adjust(1)
         # Three stuck turns walk the full scaffolding ladder 1 -> 2 -> 3.
         _speak(
             source,
@@ -194,12 +196,12 @@ def _proactive_events(
     return events
 
 
-def _auto_upgrade(report: dict[str, object]) -> dict[str, object] | None:
+def _level_change(report: dict[str, object]) -> dict[str, object] | None:
     events = report.get("level_change_events", [])
     if not isinstance(events, list):
         return None
     for event in events:
-        if isinstance(event, dict) and event.get("reason") == "auto_upgrade":
+        if isinstance(event, dict) and event.get("reason") == "parent_adjust":
             return {
                 "from": event.get("from"),
                 "to": event.get("to"),
@@ -226,7 +228,7 @@ def build_demo_evidence() -> tuple[dict[str, object], dict[str, object]]:
         "session_id": session["session_id"],
         "initial_level": session["initial_level"],
         "final_level": session["final_level"],
-        "auto_upgrade": _auto_upgrade(report),
+        "level_change": _level_change(report),
         "scaffold_count": metrics["scaffold_count"],
         "scaffold_steps": scaffold_steps,
         "scaffold_log_lines": [
@@ -262,7 +264,7 @@ def _print_evidence(summary: dict[str, object], path: str) -> None:
     print(
         "level: "
         f"{summary['initial_level']} -> {summary['final_level']} "
-        f"(upgrade={summary['auto_upgrade']})"
+        f"(level_change={summary['level_change']})"
     )
     print(
         "turns: "

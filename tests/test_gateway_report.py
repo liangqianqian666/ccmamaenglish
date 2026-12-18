@@ -145,7 +145,6 @@ def test_end_session_persists_the_report_when_configured(
         "metrics",
         "level_change_events",
         "turns",
-        "parent_action",
     }
     assert report["session"]["session_id"] == "persist-me"
 

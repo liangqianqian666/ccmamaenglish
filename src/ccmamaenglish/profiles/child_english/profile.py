@@ -2,10 +2,11 @@
 
 This class is the only place that ties the submodules together: it resolves the
 initial level from age or an override, asks ``constraint_cards`` for the card
-and prompt, asks ``voice_config`` for the turn's voice, delegates turn signals
-plus auto-upgrades to ``signal_classifier``, and delegates topic following plus
-cold-start activities to ``topic_engine``. The single-responsibility submodules
-never import each other's internals.
+and prompt, asks ``voice_config`` for the turn's voice, delegates turn signal
+classification (and the Parent Panel's manual level moves) to
+``signal_classifier``, and delegates topic following plus cold-start activities
+to ``topic_engine``. The single-responsibility submodules never import each
+other's internals.
 
 Topics and difficulty stay orthogonal: only ``topic_engine`` decides the hint,
 and only ``constraint_cards`` / ``voice_config`` decide the level layer. Ticket
@@ -16,8 +17,8 @@ a long-silence re-prompt followed by a gentle goodbye, all through the optional
 ``TurnInstruction`` returned by ``on_silence``. Observed gaps arrive through
 ``observe_silence`` and never trigger proactive speech.
 
-Reporting, snapshot serialization and the parent decision live in
-``report.py`` / ``session_state.py``; this class only orchestrates them.
+Reporting and snapshot serialization live in ``report.py`` /
+``session_state.py``; this class only orchestrates them.
 """
 
 from __future__ import annotations
@@ -44,7 +45,6 @@ from ..base import (
 )
 from .constraint_cards import ConstraintBook, load_constraint_book
 from .report import (
-    ReportConfig,
     ReportInput,
     ReportTurn,
     build_parent_report,
@@ -56,7 +56,6 @@ from .scaffolding import (
     ScaffoldingLadder,
 )
 from .session_state import (
-    ParentDecision,
     dump_snapshot,
     load_snapshot,
     mode_or_fallback,
@@ -225,7 +224,6 @@ class ChildEnglishProfile:
         topic_hint: str = "",
         session_id: str | None = None,
         child_id: str | None = None,
-        report_config: ReportConfig | None = None,
         child_profile: ChildProfileInfo | None = None,
     ) -> None:
         self._book = constraint_book or load_constraint_book()
@@ -282,7 +280,6 @@ class ChildEnglishProfile:
             self._child_id = child_profile.profile_id
         else:
             self._child_id = DEFAULT_CHILD_ID
-        self._report_config = report_config or ReportConfig()
         # Report-only state. Assistant replies arrive as a notification and are
         # paired with the child turn they answered; latency samples are fed by
         # the gateway from its existing TTFT collector.
@@ -294,7 +291,6 @@ class ChildEnglishProfile:
         self._awaiting_ai_text_for_seq: int | None = None
         self._turn_meta: dict[int, dict[str, object]] = {}
         self._latency_samples: list[float] = []
-        self._parent = ParentDecision()
         # Set after the first away-threshold silence has re-prompted the child.
         # Any finalized child utterance clears it, so a re-engaged child can
         # never be sent the goodbye that follows an unanswered re-prompt.
@@ -415,7 +411,7 @@ class ChildEnglishProfile:
         )
 
     def on_utterance(self, utterance: Utterance) -> None:
-        """Follow the child's topic, then classify and auto-upgrade the turn."""
+        """Follow the child's topic, then classify the turn."""
         # The child is back: an unanswered re-prompt is no longer "unanswered",
         # so the next away silence starts the re-prompt cycle from the top.
         self._away_reprompted = False
@@ -423,7 +419,6 @@ class ChildEnglishProfile:
         # A new child turn closes the previous reply window: a late proactive
         # message must not be paired with the turn that just started.
         self._awaiting_ai_text_for_seq = None
-        level_before = self.level
         signal = self._signals.on_utterance(utterance)
         # Only a confidently fluent English turn may move the topic. Fillers,
         # stuck turns and low-confidence ASR noise must not hijack the thread.
@@ -436,13 +431,6 @@ class ChildEnglishProfile:
                     previous_topic,
                     self._topics.child_topic,
                 )
-        if self.level != level_before:
-            logger.info(
-                "level auto-upgrade: %d -> %d (turn %d)",
-                level_before,
-                self.level,
-                self._signals.turns[-1].seq,
-            )
         # A Chinese answer that shows understanding earns one-shot English
         # elicitation on the next instruction, not a ladder escalation.
         self._partial_success_pending = signal is TurnSignal.PARTIAL_SUCCESS
@@ -535,8 +523,7 @@ class ChildEnglishProfile:
         self._small_talk_pending = False
         if self._signals.turns:
             # Record the reply's actual mode and level: the ladder intervention
-            # decides the former and an auto-upgrade may just have changed the
-            # latter.
+            # decides the former and the instruction's level is the current one.
             seq = self._signals.turns[-1].seq
             self._turn_meta[seq] = {
                 "ai_mode": instruction.mode,
@@ -572,12 +559,23 @@ class ChildEnglishProfile:
             raise ValueError("latency_ms must not be negative")
         self._latency_samples.append(float(latency_ms))
 
-    def apply_parent_decision(self, decision: str, *, at: float | None = None) -> None:
-        """Record the parent's keep/downgrade decision for this session."""
-        applied_at = self._clock() if at is None else float(at)
-        self._parent.apply(
-            decision, at=applied_at, signals=self._signals
-        )
+    def on_parent_level_adjust(self, delta: int) -> TurnInstruction:
+        """Move the level by ``delta`` rungs for the Parent Panel (ADR-0004).
+
+        Returns the next instruction at the (possibly unchanged) level so the
+        gateway can apply the new prompt and voice immediately.
+        """
+        event = self._signals.adjust_level(delta, at=self._clock())
+        if event is not None:
+            logger.info(
+                "level parent_adjust: %d -> %d", event.from_level, event.to_level
+            )
+        return self._instruction()
+
+    def on_parent_exit(self) -> TurnInstruction:
+        """The parent ended the session: say goodbye and end (ADR-0005)."""
+        logger.info("parent exit -> goodbye")
+        return self._goodbye_instruction()
 
     def build_parent_report(self) -> dict[str, object]:
         """Build the single JSON parent-report snapshot for this session.
@@ -614,9 +612,6 @@ class ChildEnglishProfile:
                 scaffold_count=self._ladder.scaffold_count,
                 latency_samples=self._latency_samples,
                 vocab_pool=self._book.card(self.level).vocabulary,
-                parent_decision=self._parent.decision,
-                parent_applied_at=self._parent.applied_at,
-                config=self._report_config,
             )
         )
 
@@ -630,7 +625,6 @@ class ChildEnglishProfile:
             mode=self._mode,
             voice=self._voice_config,
             lifecycle=self._lifecycle,
-            report_config=self._report_config,
             signals=self._signals.dump_state(),
             ladder=self._ladder.dump_state(),
             topics=self._topics.dump_state(),
@@ -643,7 +637,6 @@ class ChildEnglishProfile:
             ai_text_by_seq=self._ai_text_by_seq,
             turn_meta=self._turn_meta,
             latency_samples=self._latency_samples,
-            parent=self._parent,
         )
 
     @classmethod
@@ -672,7 +665,6 @@ class ChildEnglishProfile:
             mode=snapshot.mode,
             session_id=snapshot.session_id,
             child_id=snapshot.child_id,
-            report_config=snapshot.report_config,
         )
 
         profile._initial_level = snapshot.initial_level
@@ -690,7 +682,6 @@ class ChildEnglishProfile:
             seq: dict(meta) for seq, meta in snapshot.turn_meta.items()
         }
         profile._latency_samples = list(snapshot.latency_samples)
-        profile._parent = snapshot.parent
         return profile
 
     def reprompt(self) -> TurnInstruction:
@@ -710,13 +701,8 @@ class ChildEnglishProfile:
         Returns the same goodbye instruction the away path uses
         (``end_session=True``); the level layer is untouched.
         """
-        instruction = replace(
-            self._instruction(),
-            proactive_text=self._goodbye_text(),
-            end_session=True,
-        )
         logger.info("session cap reached -> goodbye")
-        return instruction
+        return self._goodbye_instruction()
 
     def on_session_end(self) -> None:
         """Record the end time; safe to call more than once.
@@ -759,6 +745,14 @@ class ChildEnglishProfile:
 
     def _goodbye_text(self) -> str:
         return _GOODBYE_TEXTS[self.level]
+
+    def _goodbye_instruction(self) -> TurnInstruction:
+        """The shared goodbye shape: proactive text plus end_session."""
+        return replace(
+            self._instruction(),
+            proactive_text=self._goodbye_text(),
+            end_session=True,
+        )
 
     def _record_signal(
         self, signal: TurnSignal, *, apply_topic_reset: bool = True

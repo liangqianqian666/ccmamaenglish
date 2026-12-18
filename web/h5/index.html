@@ -22,6 +22,30 @@
   #btn[data-state="playing"] .pause{display:block}
   /* Audio elements stay in the DOM but are invisible and non-interactive. */
   .audio-sink{position:fixed;left:0;top:0;width:1px;height:1px;opacity:0;pointer-events:none}
+  /* Parent Panel: hidden by default so the child screen stays silent. */
+  #parent-entry{position:fixed;z-index:2;top:max(12px,env(safe-area-inset-top));
+       right:max(12px,env(safe-area-inset-right));border:0;border-radius:999px;
+       padding:8px 14px;background:rgba(255,255,255,.72);color:#5a4632;
+       font:inherit;font-size:14px;box-shadow:0 2px 8px rgba(90,70,50,.15);cursor:pointer}
+  #parent-panel{position:fixed;z-index:2;top:calc(max(12px,env(safe-area-inset-top)) + 46px);
+       right:max(12px,env(safe-area-inset-right));width:min(320px,calc(100vw - 24px));
+       max-height:70vh;display:flex;flex-direction:column;gap:10px;padding:12px;
+       border-radius:16px;background:rgba(255,255,255,.94);color:#5a4632;
+       box-shadow:0 10px 30px rgba(90,70,50,.22);font-size:14px}
+  #parent-panel[hidden]{display:none}
+  .panel-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .panel-level{margin-right:auto}
+  .panel-row button{border:0;border-radius:10px;padding:8px 12px;background:#f0e2c4;
+       color:#5a4632;font:inherit;cursor:pointer}
+  .panel-row button:disabled{opacity:.45}
+  #transcript{overflow-y:auto;max-height:40vh;display:flex;flex-direction:column;gap:6px;
+       -webkit-overflow-scrolling:touch}
+  #transcript[hidden]{display:none}
+  .line{display:flex;gap:6px;line-height:1.35}
+  .who{flex:none;font-weight:600;opacity:.75}
+  .line.child .who{color:#3f6b3a}
+  .line.assistant .who{color:#8a5a1f}
+  .line-text{word-break:break-word}
 </style>
 </head>
 <body>
@@ -44,6 +68,21 @@
   </svg>
 </button>
 
+<button id="parent-entry" type="button" aria-label="家长" aria-expanded="false"
+        aria-controls="parent-panel">家长</button>
+<section id="parent-panel" hidden aria-label="家长面板">
+  <div class="panel-row">
+    <span class="panel-level">当前难度 <strong id="level">-</strong></span>
+    <button id="level-down" type="button" aria-label="难度减">难度−</button>
+    <button id="level-up" type="button" aria-label="难度加">难度＋</button>
+  </div>
+  <div class="panel-row">
+    <button id="toggle-transcript" type="button" aria-pressed="false">显示识别文本</button>
+    <button id="exit-chat" type="button">退出聊天</button>
+  </div>
+  <div id="transcript" hidden role="log" aria-live="polite" aria-label="识别文本"></div>
+</section>
+
 <!-- livekit-client is pinned to 2.24.1; the SRI hash matches that exact umd.js. -->
 <script src="https://cdn.jsdelivr.net/npm/livekit-client@2.24.1/dist/livekit-client.umd.js"
         integrity="sha384-GpoGEkJlx2sLomFuCCD/fOOaQojhrcwfW03ncXAYsWGWrC3G72awbt2c21WDrOvH"
@@ -51,11 +90,25 @@
 <script>
 (() => {
   const { Room, RoomEvent, Track, ConnectionState } = LivekitClient;
+  const PARENT_TOPIC = 'cc-parent';
   const btn = document.getElementById('btn');
   const sink = document.createElement('div');
   sink.className = 'audio-sink';
   sink.setAttribute('aria-hidden', 'true');
   document.body.appendChild(sink);
+
+  // Parent Panel (ADR-0005). Hidden until the parent opens it: the child
+  // screen's default experience stays silent.
+  const parentEntry = document.getElementById('parent-entry');
+  const parentPanel = document.getElementById('parent-panel');
+  const levelEl = document.getElementById('level');
+  const levelDown = document.getElementById('level-down');
+  const levelUp = document.getElementById('level-up');
+  const toggleTranscript = document.getElementById('toggle-transcript');
+  const exitChat = document.getElementById('exit-chat');
+  const transcriptEl = document.getElementById('transcript');
+  const encoder = new TextEncoder();
+  let autoScroll = true;
 
   let room = null;
   let running = false;
@@ -89,6 +142,94 @@
     btn.setAttribute('aria-label', on ? '暂停' : '开始');
   }
 
+  function setLevel(level) {
+    levelEl.textContent = String(level);
+    levelDown.disabled = level <= 1;
+    levelUp.disabled = level >= 5;
+  }
+
+  // Each session starts from a collapsed, empty panel.
+  function resetParentPanel() {
+    transcriptEl.replaceChildren();
+    transcriptEl.hidden = true;
+    toggleTranscript.textContent = '显示识别文本';
+    toggleTranscript.setAttribute('aria-pressed', 'false');
+    autoScroll = true;
+    levelEl.textContent = '-';
+    levelDown.disabled = false;
+    levelUp.disabled = false;
+  }
+
+  function appendTranscriptLine(role, text) {
+    if (typeof text !== 'string' || !text) return;
+    const line = document.createElement('div');
+    line.className = 'line ' + role;
+    const who = document.createElement('span');
+    who.className = 'who';
+    who.textContent = role === 'child' ? '孩子' : 'CC';
+    const body = document.createElement('span');
+    body.className = 'line-text';
+    body.textContent = text;
+    line.append(who, body);
+    transcriptEl.appendChild(line);
+    if (autoScroll) transcriptEl.scrollTop = transcriptEl.scrollHeight;
+  }
+
+  function handleParentMessage(msg) {
+    if (!msg || typeof msg !== 'object') return;
+    if (msg.type === 'level' && typeof msg.level === 'number') {
+      setLevel(msg.level);
+    } else if (msg.type === 'child_transcript') {
+      appendTranscriptLine('child', msg.text);
+    } else if (msg.type === 'assistant_transcript') {
+      appendTranscriptLine('assistant', msg.text);
+    }
+  }
+
+  function sendParentCommand(cmd) {
+    if (!room || room.state !== ConnectionState.Connected) return;
+    room.localParticipant.publishData(
+      encoder.encode(JSON.stringify(cmd)),
+      { reliable: true, topic: PARENT_TOPIC }
+    );
+  }
+
+  parentEntry.addEventListener('click', () => {
+    const open = parentPanel.hidden;
+    parentPanel.hidden = !open;
+    parentEntry.setAttribute('aria-expanded', open ? 'true' : 'false');
+  });
+
+  levelDown.addEventListener('click', () => {
+    sendParentCommand({ type: 'parent.level_adjust', delta: -1 });
+  });
+
+  levelUp.addEventListener('click', () => {
+    sendParentCommand({ type: 'parent.level_adjust', delta: 1 });
+  });
+
+  exitChat.addEventListener('click', () => {
+    sendParentCommand({ type: 'parent.exit' });
+  });
+
+  toggleTranscript.addEventListener('click', () => {
+    const show = transcriptEl.hidden;
+    transcriptEl.hidden = !show;
+    toggleTranscript.textContent = show ? '隐藏识别文本' : '显示识别文本';
+    toggleTranscript.setAttribute('aria-pressed', show ? 'true' : 'false');
+    if (show) {
+      autoScroll = true;
+      transcriptEl.scrollTop = transcriptEl.scrollHeight;
+    }
+  });
+
+  // Scrolling up to read history pauses auto-scroll; returning to the bottom
+  // resumes it.
+  transcriptEl.addEventListener('scroll', () => {
+    autoScroll =
+      transcriptEl.scrollHeight - transcriptEl.scrollTop - transcriptEl.clientHeight < 24;
+  });
+
   function wire(r) {
     r.on(RoomEvent.TrackSubscribed, (track) => {
       if (track.kind !== Track.Kind.Audio) return;
@@ -100,6 +241,15 @@
     });
 
     r.on(RoomEvent.TrackUnsubscribed, (track) => track.detach());
+
+    r.on(RoomEvent.DataReceived, (payload, participant, kind, topic) => {
+      if (topic !== PARENT_TOPIC) return;
+      try {
+        handleParentMessage(JSON.parse(new TextDecoder().decode(payload)));
+      } catch (_) {
+        // Ignore malformed data; it must never break the session.
+      }
+    });
 
     r.on(RoomEvent.Disconnected, () => {
       room = null;
@@ -116,6 +266,7 @@
   }
 
   async function connectAndStart() {
+    resetParentPanel();
     room = new Room({
       adaptiveStream: false,
       dynacast: false,

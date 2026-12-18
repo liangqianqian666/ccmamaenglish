@@ -20,7 +20,7 @@
 
 - **Level 1–5**，**四维硬控**：词汇池、句型模板、语速、句长。
 - 句长**不逐句数字硬限**（否则 AI 会说电报腔），而是靠"**句型模板 + 词汇池**"通过 system prompt 自然引导；网关只做**软校验观测**，不强行改写孩子的对话回复（避免把温暖回复替换成课文句）。
-- **初始 Level 按年龄映射**（3→L1、4→L1/L2、5→L2、6→L2/L3），家长后台可微调。
+- **初始 Level 按年龄映射**（3→L1、4→L1/L2、5→L2、6→L2/L3），家长在监督面板实时微调。
 
 #### L1–L5 约束卡（默认）
 
@@ -36,8 +36,8 @@
 
 ### 2.2 状态机信号
 
-- **对答如流 → 自动升级**（正向、低风险）。
-- **卡壳 → 不自动降级**：后台收录对话情况，由**家长事后决定是否降级**（负面动作 human-in-the-loop）。
+- **难度由家长手动控制**：Level 只通过家长监督面板的「难度+ / 难度-」调整，会话中实时生效；对答如流不再自动升级（ADR-0004）。
+- **卡壳 → 不自动降级**：系统不因卡壳自动降级，也不在事后建议降级；由家长自行判断、手动调级（ADR-0004）。
 - 信号三路融合（**ASR 文本 + 置信度 + 时间**）：
 
 | 信号 | 分类 |
@@ -119,6 +119,7 @@ Profile → 网关（指令）：
   - `SessionCapAware.on_session_cap()`：Session Cap 到时返回告别指令；未实现则网关静默结束（`end_reason=session_cap`）。
   - `SessionIdentity.session_id`：会话标识，写入 Usage Record / 报告。
   - `ParentReportAware.build_parent_report()`：会话结束生成家长报告。
+  - `ParentCommandAware.on_parent_level_adjust(delta)` / `on_parent_exit()`：家长面板的实时指令（手动 ± 难度、温柔告别退出，`end_reason=parent_exit`）；未实现则命令被忽略（ADR-0004/0005）。
   - 构造期接收孩子上下文：工厂函数声明 `child_profile` 关键字参数即生效，`load_profile` 用 `inspect.signature` 探测（可调用对象的关键字参数无法在运行时安全探测，故保留签名检查并在此写明约定）。
 - Profile 状态**可序列化**（JSON），供家长报告 / 后台同步。
 
@@ -126,8 +127,8 @@ Profile → 网关（指令）：
 
 ## 4. 客户端
 
-- **孩子端**：Mobile H5 静默屏，**扫码 → 系统浏览器**（绕开微信内置浏览器的 WebRTC/麦克风限制）。不显示对话文字。
-- **家长端**：Web 后台（结构化报告 + 一键确认降级），预留注册/计费/监控/屏幕接口。
+- **孩子端**：Mobile H5 默认静默屏，**扫码 → 系统浏览器**（绕开微信内置浏览器的 WebRTC/麦克风限制）。默认不显示对话文字；家长可展开监督面板查看转写、手动调难度、退出聊天（ADR-0005）。
+- **家长端**：孩子屏上的家长监督面板（实时转写 + 手动难度 + 退出）；Web 后台（结构化报告），预留注册/计费/监控/屏幕接口。
 
 ---
 
@@ -140,7 +141,7 @@ Profile → 网关（指令）：
 
 ## 6. MVP 边界
 
-- **验收**：一条 5 分钟 Demo（低延迟 + Level 自适应 + 至少一次支架触发 + 底座/插件解耦清晰可见）。
+- **验收**：一条 5 分钟 Demo（低延迟 + 手动难度调节 + 至少一次支架触发 + 底座/插件解耦清晰可见）。
 - **活动池**（4 个，冷启动/破冰用）：水果/颜色、动物与叫声、数数、唱歌/韵律接龙。
 - **Demo 录像加字幕**（帮面试官理解），产品本身孩子屏保持静默。
 
@@ -148,14 +149,12 @@ Profile → 网关（指令）：
 
 ## 7. 实现级待定项（写代码时定）
 
-1. **已定（票 11）——家长报告精确字段：**
-   - 顶层固定五块：`session` / `metrics` / `level_change_events` / `turns` / `parent_action`；全部 JSON 可序列化，只含文本与指标，**不含音频**。
-   - `session`：`session_id`、`child_id`（MVP 单孩子可配置）、`started_at`/`ended_at`（ISO8601 UTC）、`duration_seconds`、`initial_level`/`final_level`、`suggested_action`（`keep` / `suggest_downgrade`）、`suggested_level`（int | null）。
+1. **已定（票 11；ADR-0004 修订）——家长报告精确字段：**
+   - 顶层固定四块：`session` / `metrics` / `level_change_events` / `turns`；全部 JSON 可序列化，只含文本与指标，**不含音频**。事后降级建议（`suggested_action` / `suggested_level` / `parent_action`）已由 ADR-0004 删除——难度由家长在监督面板实时手动调整。
+   - `session`：`session_id`、`child_id`（MVP 单孩子可配置）、`started_at`/`ended_at`（ISO8601 UTC）、`duration_seconds`、`initial_level`/`final_level`。
    - `metrics`：`total_turns`、`fluent_count`、`chinese_fluent_count`、`help_request_count`、`stuck_count`、`scaffold_count`、`avg_response_latency_ms`（无样本时为 0）、`silence_total_ms`（**只累计 `observe_silence` 的真实 gap**；网关 2.5s/90s 定时检查点不计入，避免 60s 缺席报成 62.5s）、`vocab_unique`、`vocab_target_hit`、`level_change_events`。
-   - `level_change_events[]`：`at`（ISO8601）、`from`/`to`（1–5）、`reason`（`auto_upgrade` / `parent_downgrade`）。
+   - `level_change_events[]`：`at`（ISO8601）、`from`/`to`（1–5）、`reason`（`parent_adjust`）。
    - `turns[]`（MVP 全量存）：`seq`、`child_text`、`child_signal`（`fluent` / `partial_success` / `help` / `stuck` / `silence`，分类器 `pending` 映射为 `silence`）、`ai_text`、`ai_mode`（`immersion` / `scaffolding`）、`ai_level`（1–5）、`is_stuck_highlight`。`ai_text` **只配对 `on_turn_end` 之后的第一条 assistant 回复**；问候/支架/重抛/告别等主动语音与额外 assistant 消息不追加到孩子轮次。
-   - `parent_action`：`suggested_action`、`parent_decision`（`downgrade` / `keep` | null）、`applied_at`（ISO8601 | null）。
-   - 建议规则：`stuck_count / max(total_turns, 1) ≥ 0.4` 且 `total_turns ≥ 10` → 建议降 1 级（下限 L1），否则 `keep`；阈值由 `ReportConfig` 配置。
    - 词汇口径：孩子转写按正则 `[A-Za-z]+` 提取、小写去重得 `vocab_unique`；与最终 Level 词汇池交集得 `vocab_target_hit`。
    - 状态：`ChildEnglishProfile.dump_state()` / `load_state()` 可 JSON 往返并继续同一会话；报告在 `on_session_end` 后由 `build_parent_report()` 一次生成。网关仅在 `CC_REPORT_PATH` 或 `CC_REPORT_DIR` 配置时落盘，默认仅日志、不写入仓库。
 2. CosyVoice 具体音色 ID + 语速映射表。**暂定**：默认音色 `longyuan_v3` 定义在 `src/ccmamaenglish/config.py:DEFAULT_TTS_VOICE_ID`（`TTS_VOICE` 可覆盖，`voice_config.py` 消费）；L1–L5 速度映射在 `voice_config.py`。Sisi 的人工试听/审核仍未完成，属人工验收项。
@@ -177,7 +176,7 @@ Profile → 网关（指令）：
 | 2 | 语音管线 | 链式 ASR→LLM→TTS |
 | 3 | 会话形态 | 音频-led 活动 + 孩子主导 |
 | 4 | MVP 验收 | 5 分钟 Demo |
-| 5 | 难度信号 | 自动升级 + 家长降级 |
+| 5 | 难度信号 | 家长手动调级（ADR-0004） |
 | 6 | 卡壳阶梯 | 三级（①启发 ②支架 ③重置） |
 | 7 | 硬控维度 | 四维（词汇/句型/语速/句长） |
 | 8 | 句长控制 | 句型模板 + prompt 引导 + 软校验观测 |
@@ -190,6 +189,6 @@ Profile → 网关（指令）：
 | 15 | 框架 | LiveKit Agents |
 | 16 | 供应商 | 阿里云全家桶 |
 | 17 | Seam | 进程内插件 + 依赖反转 |
-| 18 | 客户端 | H5 扫码 + 家长后台 |
-| 19 | 屏幕 | 孩子屏静默，Demo 加字幕 |
+| 18 | 客户端 | H5 扫码 + 家长面板 + 家长后台（ADR-0005） |
+| 19 | 屏幕 | 孩子屏默认静默 + 家长面板（ADR-0005） |
 | 20 | 活动池 | 4 个（冷启动兜底） |

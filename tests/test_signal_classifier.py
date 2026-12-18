@@ -1,4 +1,4 @@
-"""Signal classification and auto-upgrade, driven through the AgentProfile seam.
+"""Signal classification (manual level control only), driven through the AgentProfile seam.
 
 Every test replays synthetic gateway events through ``FakeGatewayEventSource``:
 no audio, no network. The classifier consumes only transcript, confidence and
@@ -11,7 +11,6 @@ import pytest
 
 from ccmamaenglish.profiles.child_english import ChildEnglishProfile
 from ccmamaenglish.profiles.child_english.signal_classifier import (
-    LevelChangeEvent,
     SignalConfig,
     TurnSignal,
 )
@@ -20,7 +19,6 @@ from tests.support.event_source import FakeGatewayEventSource
 _ENV_VARS = (
     "CC_CHILD_AGE",
     "CC_INITIAL_LEVEL_OVERRIDE",
-    "CC_FLUENT_UPGRADE_STREAK",
     "CC_STUCK_SILENCE_STREAK",
     "CC_LONG_SILENCE_SECONDS",
     "CC_LOW_CONFIDENCE_THRESHOLD",
@@ -193,121 +191,25 @@ def _speak_fluent(
     ).level
 
 
-def test_two_consecutive_fluent_turns_upgrade_one_level_and_record_an_event() -> None:
+def test_fluent_turns_no_longer_auto_upgrade_the_level() -> None:
     profile, source = _source(initial_level_override=1)
     source.session_start()
 
-    first_level = _speak_fluent(source, start=1.0, end=2.0)
-    second_level = _speak_fluent(source, start=3.0, end=4.0)
-
-    assert first_level == 1
-    assert second_level == 2
-    assert profile.level == 2
-    assert profile.level_changes == (
-        LevelChangeEvent(at=4.0, from_level=1, to_level=2),
-    )
-    assert profile.level_changes[0].reason == "auto_upgrade"
-    assert profile.level_changes[0].as_dict() == {
-        "at": 4.0,
-        "from": 1,
-        "to": 2,
-        "reason": "auto_upgrade",
-    }
-
-
-def test_one_fluent_turn_does_not_upgrade() -> None:
-    profile, source = _source(initial_level_override=1)
-
-    level = _speak_fluent(source, start=1.0, end=2.0)
-
-    assert level == 1
-    assert profile.level_changes == ()
-
-
-def test_each_upgrade_needs_a_fresh_run_of_fluent_turns() -> None:
-    profile, source = _source(initial_level_override=1)
-
     levels = [
         _speak_fluent(source, start=start, end=start + 1.0)
         for start in (1.0, 3.0, 5.0, 7.0)
     ]
 
-    assert levels == [1, 2, 2, 3]
-    assert [
-        (event.from_level, event.to_level) for event in profile.level_changes
-    ] == [(1, 2), (2, 3)]
-
-
-@pytest.mark.parametrize(
-    ("transcript", "confidence"),
-    [
-        ("这是苹果。", 0.9),
-        ("我不知道。", 0.9),
-        ("I see a cat.", 0.4),
-    ],
-)
-def test_non_fluent_turns_reset_the_fluent_streak(
-    transcript: str, confidence: float
-) -> None:
-    profile, source = _source(initial_level_override=1)
-
-    _speak_fluent(source, start=1.0, end=2.0)
-    source.speak(transcript, confidence=confidence, start=3.0, end=4.0)
-    _speak_fluent(source, start=5.0, end=6.0)
+    assert levels == [1, 1, 1, 1]
     assert profile.level == 1
-
-    _speak_fluent(source, start=7.0, end=8.0)
-
-    assert profile.level == 2
-
-
-def test_silence_resets_the_fluent_streak() -> None:
-    profile, source = _source(initial_level_override=1)
-
-    _speak_fluent(source, start=1.0, end=2.0)
-    source.silence(3.0)
-    _speak_fluent(source, start=3.0, end=4.0)
-    assert profile.level == 1
-
-    _speak_fluent(source, start=5.0, end=6.0)
-
-    assert profile.level == 2
-
-
-def test_upgrades_cap_at_level_five_without_a_no_op_event() -> None:
-    profile, source = _source(initial_level_override=5)
-
-    _speak_fluent(source, start=1.0, end=2.0)
-    level = _speak_fluent(source, start=3.0, end=4.0)
-
-    assert level == 5
-    assert profile.level == 5
     assert profile.level_changes == ()
 
 
-def test_four_fluent_turns_from_level_four_reach_level_five_and_stop() -> None:
-    profile, source = _source(initial_level_override=4)
-
-    levels = [
-        _speak_fluent(source, start=start, end=start + 1.0)
-        for start in (1.0, 3.0, 5.0, 7.0)
-    ]
-
-    assert levels == [4, 5, 5, 5]
-    assert [
-        (event.from_level, event.to_level) for event in profile.level_changes
-    ] == [(4, 5)]
-
-
-def test_no_stuck_signal_ever_downgrades_the_level() -> None:
+def test_no_signal_ever_changes_the_level_without_a_parent_command() -> None:
     profile, source = _source(initial_level_override=2)
 
-    # Two fluent turns first upgrade L2 -> L3.
     _speak_fluent(source, start=1.0, end=2.0)
     _speak_fluent(source, start=3.0, end=4.0)
-    assert profile.level == 3
-
-    # Then every negative signal the classifier knows about.
     source.speak("我不知道。", confidence=0.9, start=5.0, end=6.0)
     source.speak("我喜欢苹果。", confidence=0.9, start=7.0, end=8.0)
     source.speak("I see a cat.", confidence=0.2, start=9.0, end=10.0)
@@ -315,10 +217,8 @@ def test_no_stuck_signal_ever_downgrades_the_level() -> None:
     source.silence(3.0)
     source.silence(30.0)
 
-    assert profile.level == 3
-    assert all(
-        event.to_level > event.from_level for event in profile.level_changes
-    )
+    assert profile.level == 2
+    assert profile.level_changes == ()
 
 
 def test_stuck_count_counts_help_and_stuck_turns_but_not_partial_success() -> None:
@@ -331,21 +231,6 @@ def test_stuck_count_counts_help_and_stuck_turns_but_not_partial_success() -> No
     source.silence(3.0)
 
     assert profile.stuck_count == 3
-
-
-def test_fluent_upgrade_streak_is_configurable() -> None:
-    profile, source = _source(
-        initial_level_override=1,
-        signal_config=SignalConfig(consecutive_fluent_for_upgrade=3),
-    )
-
-    levels = [
-        _speak_fluent(source, start=start, end=start + 1.0)
-        for start in (1.0, 3.0, 5.0)
-    ]
-
-    assert levels == [1, 1, 2]
-    assert profile.level == 2
 
 
 def test_long_silence_threshold_is_configurable() -> None:
@@ -402,21 +287,13 @@ def test_help_phrases_are_configurable() -> None:
 def test_signal_thresholds_can_come_from_the_environment(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setenv("CC_FLUENT_UPGRADE_STREAK", "3")
     monkeypatch.setenv("CC_STUCK_SILENCE_STREAK", "3")
     monkeypatch.setenv("CC_LONG_SILENCE_SECONDS", "1.0")
     monkeypatch.setenv("CC_LOW_CONFIDENCE_THRESHOLD", "0.4")
     profile, source = _source(initial_level_override=1)
 
-    levels = [
-        _speak_fluent(source, start=start, end=start + 1.0)
-        for start in (1.0, 3.0)
-    ]
-    assert levels == [1, 1]
-
     source.speak("I see a cat.", confidence=0.5, start=5.0, end=6.0)
     assert profile.last_signal is TurnSignal.FLUENT
-    assert profile.level == 2
 
     source.silence(1.0)
     source.silence(1.0)
@@ -428,25 +305,18 @@ def test_signal_thresholds_can_come_from_the_environment(
 def test_explicit_config_wins_over_the_environment(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setenv("CC_FLUENT_UPGRADE_STREAK", "5")
-    profile, source = _source(
-        initial_level_override=1,
-        signal_config=SignalConfig(consecutive_fluent_for_upgrade=2),
-    )
+    monkeypatch.setenv("CC_LONG_SILENCE_SECONDS", "10.0")
+    profile, source = _source(signal_config=SignalConfig(long_silence_seconds=1.0))
 
-    levels = [
-        _speak_fluent(source, start=start, end=start + 1.0)
-        for start in (1.0, 3.0)
-    ]
+    source.silence(1.0)
+    source.silence(1.0)
 
-    assert levels == [1, 2]
-    assert profile.level == 2
+    assert profile.last_signal is TurnSignal.STUCK
 
 
 @pytest.mark.parametrize(
     ("name", "value"),
     [
-        ("CC_FLUENT_UPGRADE_STREAK", "two"),
         ("CC_STUCK_SILENCE_STREAK", "many"),
         ("CC_LONG_SILENCE_SECONDS", "soon"),
         ("CC_LOW_CONFIDENCE_THRESHOLD", "high"),
@@ -464,7 +334,6 @@ def test_non_numeric_environment_thresholds_are_rejected(
 @pytest.mark.parametrize(
     "kwargs",
     [
-        {"consecutive_fluent_for_upgrade": 0},
         {"consecutive_silences_for_stuck": 1},
         {"long_silence_seconds": 0},
         {"low_confidence_threshold": 0},
@@ -481,7 +350,6 @@ def test_invalid_signal_config_is_rejected(kwargs: dict[str, object]) -> None:
 @pytest.mark.parametrize(
     "kwargs",
     [
-        {"consecutive_fluent_for_upgrade": "2"},
         {"consecutive_silences_for_stuck": "2"},
         {"long_silence_seconds": True},
         {"low_confidence_threshold": True},

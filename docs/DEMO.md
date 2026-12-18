@@ -1,8 +1,8 @@
 # 5 分钟 Demo 操作手册（票 13）
 
-目标：一条连续、可给面试官看的 5 分钟录像，展示低延迟实时对话、自动升级、
+目标：一条连续、可给面试官看的 5 分钟录像，展示低延迟实时对话、家长面板手动调难度（ADR-0004/0005）、
 三级支架、保守打断、父子屏分离、AgentProfile seam 现场换插件，以及家长报告。
-**产品孩子屏全程静默；字幕只在录像后期叠加。**
+**产品孩子屏默认静默（家长可展开监督面板查看转写）；字幕只在录像后期叠加。**
 
 > 本页是执行手册。代码/文档部分已交付；录像、真机、字幕压制与真实 TTFT 数据
 > 仍由 Sisi 人工完成。未达标就如实记录，不掩饰。
@@ -73,7 +73,7 @@ qrencode -t ANSIUTF8 "https://<tunnel-host>/?k=cc-demo"
 |---|---|---|
 | 0:00–0:30 | 孩子点开始，听开场问候 | H5 页面只有按钮与静止画面；终端 `session start: level=2 topic=...` |
 | 0:30–1:15 | 孩子主动说池外话题（如 *I like dinosaurs*） | 终端 `child topic: ... -> 'dinosaurs'`；下一轮 `topic_hint` 跟随 |
-| 1:15–2:05 | 连续两轮流利回答 | 终端 `level auto-upgrade: 2 -> 3 (turn 2)`，随后 `constraint guard turn: level=3 ...` |
+| 1:15–2:05 | 家长点右上角「家长」→「显示识别文本」→「难度+」 | 面板显示孩子原话 + AI 回复对照与当前难度；终端 `level parent_adjust: 2 -> 3`，随后 `constraint guard turn: level=3 ...` |
 | 2:05–3:05 | 连续三次卡壳/求助 | 终端依次 `scaffold step 1` / `2` / `3`；第 2 级 `mode=scaffolding`，第 3 级话题重置但 Level 不变 |
 | 3:05–3:30 | 在 AI 说话中途插话 | 终端 `barge-in observed`；AI 停声后回应新句子 |
 | 3:30–4:05 | 安静 2.5s，再安静到 30s，再 30s | 终端 `silence 2.5s -> proactive='Take your time...' end_session=False`；`silence 30.0s` 重抛；第二次 30s 为 `end_session=True` 的告别 |
@@ -84,8 +84,9 @@ qrencode -t ANSIUTF8 "https://<tunnel-host>/?k=cc-demo"
 
 - **开场问候**：`session start: level=2 topic='...' age=5`。
 - **孩子主导话题**：`child topic: '...' -> 'dinosaurs'`（或孩子实际说的词）。
-- **自动升级**：`level auto-upgrade: 2 -> 3 (turn N)`；下一轮
+- **家长手动调难度**：`level parent_adjust: 2 -> 3`；下一轮
   `constraint guard turn: level=3 sentences=... rewrites=... fallbacks=... rewrite_latency_ms=...`。
+  （对答如流不再自动升级；家长面板「难度+ / 难度-」是唯一的改级入口。）
 - **三级支架**：
   - `scaffold step 1: signal=help mode=immersion topic='...'`
   - `scaffold step 2: signal=help mode=scaffolding topic='...'`
@@ -139,8 +140,9 @@ TTFT 指标与报告 seam 全部不变；它不产生家长报告（不是真实
 cat "$HOME/ccmamaenglish-demo-evidence/parent-report-live.json" | .venv/bin/python -m json.tool
 ```
 
-镜头里展示 `session` / `metrics` / `level_change_events` / `turns` / `parent_action`
-五块，以及 `avg_response_latency_ms`（来自真实 TTFT 样本）。
+镜头里展示 `session` / `metrics` / `level_change_events` / `turns`
+四块，以及 `avg_response_latency_ms`（来自真实 TTFT 样本）。
+`level_change_events` 的 `reason` 为 `parent_adjust`（家长手动调级）。
 
 **合成证据工具**（不录音、不联网、不是 live run）：
 
@@ -152,9 +154,9 @@ cat "$HOME/ccmamaenglish-demo-evidence/parent-report-live.json" | .venv/bin/pyth
 .venv/bin/python tools/demo_evidence.py --out docs/examples/parent-report-synthetic.json
 ```
 
-它会用假事件源驱动 `ChildEnglishProfile`，确定性地产生一次自动升级（L2→L3）、
+它会用假事件源驱动 `ChildEnglishProfile`，确定性地产生一次家长手动调级（L2→L3，`parent_adjust`）、
 三级支架、思考停顿支架、30s 重抛与温柔告别，并打印：
-`session_id`、`initial_level -> final_level`、`auto_upgrade`、`scaffold_count`、
+`session_id`、`initial_level -> final_level`、`level_change`、`scaffold_count`、
 `scaffold_steps`、`proactive_events`、`avg_response_latency_ms` 与报告路径。
 **它不测 TTFT**：报告里的 `avg_response_latency_ms` 为 `0`，表示没有网关样本，
 与真实网关“未收到样本”时的行为一致。样例见
@@ -191,10 +193,10 @@ cat "$HOME/ccmamaenglish-demo-evidence/parent-report-live.json" | .venv/bin/pyth
 ## 6. 人工验收清单（Sisi）
 
 - [ ] 一条 5 分钟连续录像，全程无崩溃。
-- [ ] 录像中至少一次自动升级、至少一次三级支架（能看到逐级介入）。
+- [ ] 录像中至少一次家长手动调难度（`level parent_adjust`）、至少一次三级支架（能看到逐级介入）。
 - [ ] TTFT / 首响延迟在录像中可展示，达到 <800 ms 或如实写明实际值。
 - [ ] 现场换成 `EchoProfile`，网关零改动仍跑通。
-- [ ] 录像已加字幕；产品孩子屏本身全程静默。
+- [ ] 录像已加字幕；产品孩子屏默认静默（未点「家长」时不显示任何对话文字）。
 - [ ] 留存本次真实演示的家长报告 JSON
       （`~/ccmamaenglish-demo-evidence/parent-report-live.json`）。
 - [ ] 真机（H5 / Playground）麦克风、出声、打断与长静默体验已确认。

@@ -57,7 +57,7 @@ def test_minted_token_joins_exactly_one_server_generated_room() -> None:
     assert claims["iss"] == "testkey"
 
 
-def test_minted_token_is_mic_only_and_cannot_publish_other_sources() -> None:
+def test_minted_token_is_mic_only_and_may_publish_parent_data() -> None:
     config = fake_config()
 
     video = claims_of(h5_demo.mint_join_token(config))["video"]
@@ -65,7 +65,8 @@ def test_minted_token_is_mic_only_and_cannot_publish_other_sources() -> None:
     assert video["canPublish"] is True
     assert video["canPublishSources"] == ["microphone"]
     assert video["canSubscribe"] is True
-    assert video["canPublishData"] is False
+    # The Parent Panel sends its commands over the data channel (ADR-0005).
+    assert video["canPublishData"] is True
     for grant in FORBIDDEN_GRANTS:
         assert not video.get(grant), f"child token must not grant {grant}"
 
@@ -161,15 +162,62 @@ class _VisibleText(HTMLParser):
             self.texts.append(data.strip())
 
 
-def test_page_body_contains_no_transcript_caption_or_conversation_text() -> None:
+def test_page_defaults_to_silent_with_the_parent_panel_and_transcript_hidden() -> None:
     html = page_html()
-    collector = _VisibleText()
-    collector.feed(html)
 
-    assert collector.texts == []
-    lowered = html.lower()
-    for term in ("transcript", "caption", "subtitle"):
-        assert term not in lowered, f"page must not contain {term!r}"
+    assert 'id="parent-entry"' in html
+    assert 'id="parent-panel" hidden' in html
+    assert 'id="transcript" hidden' in html
+    # Rendered text is inserted with textContent, never innerHTML.
+    assert "innerHTML" not in html
+
+
+def test_page_body_shows_only_parent_panel_chrome_when_idle() -> None:
+    collector = _VisibleText()
+    collector.feed(page_html())
+
+    assert set(collector.texts) <= {
+        "家长",
+        "当前难度",
+        "-",
+        "难度−",
+        "难度＋",
+        "显示识别文本",
+        "退出聊天",
+    }
+
+
+def test_page_has_the_parent_panel_controls() -> None:
+    html = page_html()
+
+    for control in (
+        "parent-entry",
+        "parent-panel",
+        "level",
+        "level-down",
+        "level-up",
+        "toggle-transcript",
+        "exit-chat",
+        "transcript",
+    ):
+        assert f'id="{control}"' in html, f"page is missing the {control!r} control"
+
+
+def test_page_wires_the_parent_data_channel() -> None:
+    html = page_html()
+
+    for call in (
+        "RoomEvent.DataReceived",
+        "publishData(",
+        "topic: PARENT_TOPIC",
+        "PARENT_TOPIC = 'cc-parent'",
+        "parent.level_adjust",
+        "parent.exit",
+        "child_transcript",
+        "assistant_transcript",
+        "textContent",
+    ):
+        assert call in html, f"page is missing {call}"
 
 
 def test_missing_livekit_credentials_fail_loudly() -> None:

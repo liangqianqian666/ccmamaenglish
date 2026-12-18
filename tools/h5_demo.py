@@ -57,7 +57,12 @@ class H5Config:
 
 
 def mint_join_token(config: H5Config) -> str:
-    """Sign a 15-minute, mic-only, join-only token for the configured room."""
+    """Sign a 15-minute, mic-only, join-only token for the configured room.
+
+    Data publishing is allowed so the Parent Panel can send its commands
+    (``parent.level_adjust`` / ``parent.exit``) over the data channel; the
+    only media source remains the microphone (ADR-0005).
+    """
     return (
         api.AccessToken(config.api_key, config.api_secret)
         .with_identity(f"child-{secrets.token_hex(4)}")
@@ -69,7 +74,7 @@ def mint_join_token(config: H5Config) -> str:
                 room=config.room,
                 can_publish=True,
                 can_subscribe=True,
-                can_publish_data=False,
+                can_publish_data=True,
                 can_publish_sources=["microphone"],
             )
         )

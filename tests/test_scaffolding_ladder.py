@@ -234,8 +234,8 @@ def test_low_confidence_stuck_advances_like_a_help_request() -> None:
 
 def test_partial_success_is_positive_and_never_escalates() -> None:
     """Documented choice: a Chinese answer shows understanding, so it breaks the
-    stuck run and fires no intervention (like a fluent reset), while only a
-    fluent answer drives the level auto-upgrade.
+    stuck run and fires no intervention (like a fluent reset). The level is
+    never changed by signals (ADR-0004).
 
     The next instruction carries one-shot English elicitation guidance (ADR
     §2.2 / user story 16); that is an appended hint, not a ladder step.

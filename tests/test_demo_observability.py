@@ -45,7 +45,7 @@ def test_session_start_and_topic_following_are_logged(
     )
 
 
-def test_auto_upgrade_scaffold_and_barge_in_are_logged(
+def test_parent_adjust_scaffold_and_barge_in_are_logged(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     _clear_level_env(monkeypatch)
@@ -57,12 +57,13 @@ def test_auto_upgrade_scaffold_and_barge_in_are_logged(
         profile.on_turn_end()
         profile.on_utterance(_utterance("I see a cat.", 3.0, 4.0))
         profile.on_turn_end()
+        profile.on_parent_level_adjust(1)
         profile.on_utterance(_utterance("我不知道。", 5.0, 6.0))
         profile.on_turn_end()
         profile.on_barge_in()
 
     messages = [record.getMessage() for record in caplog.records]
-    assert any("level auto-upgrade: 2 -> 3" in message for message in messages)
+    assert any("level parent_adjust: 2 -> 3" in message for message in messages)
     assert any("scaffold step 1" in message for message in messages)
     assert any("barge-in observed" in message for message in messages)
 

@@ -15,8 +15,15 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from collections.abc import AsyncIterable, AsyncIterator, Awaitable, Callable
+from collections.abc import (
+    AsyncIterable,
+    AsyncIterator,
+    Awaitable,
+    Callable,
+    Coroutine,
+)
 from dataclasses import replace
+from typing import Any
 
 import aiohttp
 from livekit import rtc
@@ -53,6 +60,7 @@ from ..config import (
 )
 from ..profiles.base import (
     AgentProfile,
+    ParentCommandAware,
     ParentReportAware,
     SessionCapAware,
     SessionIdentity,
@@ -70,12 +78,24 @@ from .constraints import (
     SentenceRewriter,
 )
 from .metrics import DEFAULT_WINDOW_TURNS, TARGET_TTFT_MS, TurnLatencyCollector
+from .parent_channel import (
+    ASSISTANT_TRANSCRIPT,
+    CHILD_TRANSCRIPT,
+    EXIT,
+    LEVEL,
+    LEVEL_ADJUST,
+    PARENT_TOPIC,
+    ParentCommand,
+    encode_message,
+    parse_parent_command,
+)
 from .session_context import SessionContext
 from .silence import SilenceScheduler, SilenceTracker
 from .usage import (
     END_AWAY_GOODBYE,
     END_COMPLETED,
     END_ERROR,
+    END_PARENT_EXIT,
     END_SESSION_CAP,
     EndReason,
     PriceTable,
@@ -230,6 +250,7 @@ class GatewayAgent(Agent):
         price_table: PriceTable | None = None,
         clock: Callable[[], float] | None = None,
         usage_reporter: UsageReporter | None = None,
+        publisher: Callable[[dict[str, object]], None] | None = None,
     ) -> None:
         super().__init__(
             instructions=instruction.system_prompt,
@@ -297,6 +318,12 @@ class GatewayAgent(Agent):
             usage_reporter or NoopUsageReporter()
         )
         self._usage_report_started = False
+        # Parent Panel data channel (ADR-0005). Publishing is best-effort and
+        # injected so tests can observe payloads without a LiveKit room.
+        self._publisher: Callable[[dict[str, object]], None] = (
+            publisher or self._session_publish
+        )
+        self._parent_tasks: set[asyncio.Task[None]] = set()
 
     def _session_agent_is_speaking(self) -> bool:
         return self.session.agent_state == "speaking"
@@ -315,6 +342,7 @@ class GatewayAgent(Agent):
         if self._instruction.proactive_text:
             await self._say_proactive(self._instruction.proactive_text)
         self._start_session_cap_watch()
+        self._publish_level(self._instruction.level)
 
     async def _say_proactive(self, text: str) -> None:
         """Speak fixed proactive text and count its TTS characters."""
@@ -400,6 +428,7 @@ class GatewayAgent(Agent):
                     end=ended_at,
                 )
             )
+            self._publish({"type": CHILD_TRANSCRIPT, "text": transcript})
         await self.apply_instruction(self._profile.on_turn_end())
         self._turns_completed += 1
         # Measure the child's next silence from the completed turn. This also
@@ -451,6 +480,7 @@ class GatewayAgent(Agent):
             if text:
                 self._usage.record_tts_characters(len(text))
                 self._profile.on_assistant_utterance(text)
+                self._publish({"type": ASSISTANT_TRANSCRIPT, "text": text})
 
         if self._latency is not None:
             sample = self._latency.on_conversation_item(event)
@@ -503,12 +533,16 @@ class GatewayAgent(Agent):
         """Apply an instruction first, then speak and optionally end."""
         if self._session_ending:
             return
+        if instruction.end_session:
+            # Claim the ending before any await: a concurrent end path (a
+            # second parent exit, an away goodbye, the Session Cap) must not
+            # pass this guard while the goodbye is still being spoken.
+            self._session_ending = True
+            self._cancel_session_cap_watch()
         await self.apply_instruction(instruction)
         if instruction.proactive_text:
             await self._say_proactive(instruction.proactive_text)
         if instruction.end_session:
-            self._session_ending = True
-            self._cancel_session_cap_watch()
             self.end_profile_session(end_reason=end_reason)
             await self._request_session_end()
 
@@ -593,6 +627,82 @@ class GatewayAgent(Agent):
         report = self._profile.build_parent_report()
         persist_parent_report(report)
         return report
+
+    # --- Parent Panel data channel (ADR-0005) -----------------------------
+
+    def _publish(self, payload: dict[str, object]) -> None:
+        """Send one Parent Panel message; never allowed to break the session."""
+        try:
+            self._publisher(payload)
+        except Exception as error:  # noqa: BLE001 - best-effort publish
+            logger.debug("parent channel publish skipped: %s", error)
+
+    def _session_publish(self, payload: dict[str, object]) -> None:
+        """Default publisher: one reliable JSON data packet on the parent topic."""
+        room = self.session.room_io.room
+        self._schedule(
+            room.local_participant.publish_data(
+                encode_message(payload),
+                reliable=True,
+                topic=PARENT_TOPIC,
+            )
+        )
+
+    def _schedule(self, coroutine: Coroutine[Any, Any, None]) -> None:
+        """Run one parent-channel coroutine in the background, logging failures.
+
+        Without a running event loop (plain synchronous unit tests) the
+        coroutine is closed and dropped; the session is unaffected.
+        """
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            coroutine.close()
+            return
+        task = loop.create_task(coroutine)
+        self._parent_tasks.add(task)
+        task.add_done_callback(self._parent_task_done)
+
+    def on_parent_data(self, data: bytes | str) -> None:
+        """Parse one room data packet and schedule the Parent Panel command."""
+        command = parse_parent_command(data)
+        if command is None:
+            logger.info("ignored parent data packet")
+            return
+        self._schedule(self.handle_parent_command(command))
+
+    def _publish_level(self, level: int) -> None:
+        self._publish({"type": LEVEL, "level": level})
+
+    def _parent_task_done(self, task: asyncio.Task[None]) -> None:
+        self._parent_tasks.discard(task)
+        if task.cancelled():
+            return
+        error = task.exception()
+        if error is not None:
+            logger.warning("parent command failed: %s", error)
+
+    async def handle_parent_command(self, command: ParentCommand) -> None:
+        """Apply one Parent Panel command (ADR-0005)."""
+        if self._session_ending:
+            return
+        if command.kind == EXIT:
+            await self._parent_exit()
+        elif command.kind == LEVEL_ADJUST:
+            await self._parent_level_adjust(command.delta)
+
+    async def _parent_level_adjust(self, delta: int) -> None:
+        if not isinstance(self._profile, ParentCommandAware):
+            return
+        instruction = self._profile.on_parent_level_adjust(delta)
+        await self.apply_instruction(instruction)
+        self._publish_level(instruction.level)
+
+    async def _parent_exit(self) -> None:
+        if not isinstance(self._profile, ParentCommandAware):
+            return
+        instruction = self._profile.on_parent_exit()
+        await self._apply_and_react(instruction, end_reason=END_PARENT_EXIT)
 
     async def _session_say(self, text: str) -> None:
         """Default speaker: wait for the fixed text to play out.
@@ -815,6 +925,16 @@ async def entrypoint(ctx: JobContext) -> None:
         )
         session.on("conversation_item_added", agent.on_conversation_item)
         session.on("session_usage_updated", agent.on_session_usage)
+
+        def on_data_received(packet: rtc.DataPacket) -> None:
+            # Only the Parent Panel topic carries commands (ADR-0005); any
+            # other room data packet is ignored.
+            if packet.topic != PARENT_TOPIC:
+                return
+            agent.on_parent_data(packet.data)
+
+        # Parent Panel commands arrive as room data packets (ADR-0005).
+        ctx.room.on("data_received", on_data_received)
 
         def on_session_close(event: CloseEvent) -> None:
             finalize_closed_session(

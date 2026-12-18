@@ -16,6 +16,10 @@ Rules (``ARCHITECTURE.md`` §2.2):
 * Long response latency is reported by the gateway as a silence (it owns turn
   timing), so the classifier still consumes no audio.
 
+The classifier never changes the level on its own (ADR-0004): fluent turns no
+longer auto-upgrade. Level moves only through :meth:`SignalClassifier.adjust_level`,
+which the Parent Panel drives by hand.
+
 Chinese fluent and Chinese help are distinguished by Unicode CJK detection
 plus a configurable help-phrase list. Help takes priority, including in mixed
 Chinese/English speech.
@@ -38,17 +42,14 @@ from ..._util import (
     env_int,
     mapping_list,
     optional_float,
-    require_positive_int,
     require_positive_number,
 )
 from ..base import MAX_LEVEL, MIN_LEVEL, Utterance, validate_level
 
-DEFAULT_FLUENT_UPGRADE_STREAK = 2
 DEFAULT_STUCK_SILENCE_STREAK = 2
 DEFAULT_LONG_SILENCE_SECONDS = 3.0
 DEFAULT_LOW_CONFIDENCE_THRESHOLD = 0.6
 
-FLUENT_UPGRADE_STREAK_ENV = "CC_FLUENT_UPGRADE_STREAK"
 STUCK_SILENCE_STREAK_ENV = "CC_STUCK_SILENCE_STREAK"
 LONG_SILENCE_SECONDS_ENV = "CC_LONG_SILENCE_SECONDS"
 LOW_CONFIDENCE_THRESHOLD_ENV = "CC_LOW_CONFIDENCE_THRESHOLD"
@@ -96,23 +97,19 @@ class TurnSignal(str, Enum):
 
 @dataclass(frozen=True)
 class SignalConfig:
-    """Configurable classification and auto-upgrade thresholds.
+    """Configurable classification thresholds.
 
-    Defaults: two fluent turns upgrade one level; two consecutive long
-    silences are stuck; a silence is long at/above 3.0s; an English turn is low
-    confidence below 0.6.
+    Defaults: two consecutive long silences are stuck; a silence is long
+    at/above 3.0s; an English turn is low confidence below 0.6. The level is
+    never changed by signals (ADR-0004): the parent adjusts it by hand.
     """
 
-    consecutive_fluent_for_upgrade: int = DEFAULT_FLUENT_UPGRADE_STREAK
     consecutive_silences_for_stuck: int = DEFAULT_STUCK_SILENCE_STREAK
     long_silence_seconds: float = DEFAULT_LONG_SILENCE_SECONDS
     low_confidence_threshold: float = DEFAULT_LOW_CONFIDENCE_THRESHOLD
     help_phrases: tuple[str, ...] = DEFAULT_HELP_PHRASES
 
     def __post_init__(self) -> None:
-        require_positive_int(
-            self.consecutive_fluent_for_upgrade, "consecutive_fluent_for_upgrade"
-        )
         # A single silence must never be STUCK, regardless of configuration.
         if (
             isinstance(self.consecutive_silences_for_stuck, bool)
@@ -146,9 +143,6 @@ class SignalConfig:
     def from_env(cls) -> SignalConfig:
         """Build a config from defaults plus the ``CC_*`` environment overrides."""
         return cls(
-            consecutive_fluent_for_upgrade=env_int(
-                FLUENT_UPGRADE_STREAK_ENV, DEFAULT_FLUENT_UPGRADE_STREAK
-            ),
             consecutive_silences_for_stuck=env_int(
                 STUCK_SILENCE_STREAK_ENV, DEFAULT_STUCK_SILENCE_STREAK
             ),
@@ -164,9 +158,6 @@ class SignalConfig:
     def from_dict(cls, data: Mapping[str, Any]) -> SignalConfig:
         """Restore a config from a session snapshot (one shared parser)."""
         return cls(
-            consecutive_fluent_for_upgrade=int(
-                data["consecutive_fluent_for_upgrade"]
-            ),
             consecutive_silences_for_stuck=int(
                 data["consecutive_silences_for_stuck"]
             ),
@@ -203,7 +194,7 @@ class LevelChangeEvent:
     at: float
     from_level: int
     to_level: int
-    reason: str = "auto_upgrade"
+    reason: str = "parent_adjust"
 
     def as_dict(self) -> dict[str, object]:
         """Project onto the report schema's ``at`` / ``from`` / ``to`` keys."""
@@ -255,7 +246,6 @@ class SignalClassifier:
         self._turns: list[TurnRecord] = []
         self._silences: list[SilenceRecord] = []
         self._level_changes: list[LevelChangeEvent] = []
-        self._fluent_streak = 0
         self._silence_streak = 0
         self._last_signal: TurnSignal | None = None
 
@@ -312,7 +302,6 @@ class SignalClassifier:
         # Any finalized utterance breaks a run of silences, even a stuck one.
         self._silence_streak = 0
         self._last_signal = signal
-        self._track_fluent_streak(signal, at=utterance.end)
         return signal
 
     def observe_silence(self, duration: float) -> TurnSignal:
@@ -341,36 +330,33 @@ class SignalClassifier:
 
         self._silences.append(SilenceRecord(duration=duration, signal=signal))
         self._last_signal = signal
-        # Silence is not fluent, so it breaks the run that drives upgrades.
-        self._fluent_streak = 0
         return signal
 
-    def record_parent_downgrade(self, at: float) -> LevelChangeEvent | None:
-        """Lower the level one rung on a parent decision, never below L1.
+    def adjust_level(self, delta: int, *, at: float) -> LevelChangeEvent | None:
+        """Move the level by ``delta`` rungs on a parent command (ADR-0004).
 
-        Returns the recorded event, or ``None`` at the floor (where a
-        downgrade would be a no-op and recording it would be misleading).
+        The target is clamped to L1..L5. A move that lands on the current
+        level is a no-op returning ``None`` (no misleading event is recorded).
         """
-        if self._level <= MIN_LEVEL:
+        if isinstance(delta, bool) or not isinstance(delta, int):
+            raise TypeError(f"delta must be an int, got {type(delta).__name__}")
+        target = max(MIN_LEVEL, min(MAX_LEVEL, self._level + delta))
+        if target == self._level:
             return None
         event = LevelChangeEvent(
             at=at,
             from_level=self._level,
-            to_level=self._level - 1,
-            reason="parent_downgrade",
+            to_level=target,
+            reason="parent_adjust",
         )
-        self._level = event.to_level
+        self._level = target
         self._level_changes.append(event)
-        self._fluent_streak = 0
         return event
 
     def dump_state(self) -> dict[str, object]:
         """Serialize the classifier for a JSON session-state snapshot."""
         return {
             "config": {
-                "consecutive_fluent_for_upgrade": (
-                    self._config.consecutive_fluent_for_upgrade
-                ),
                 "consecutive_silences_for_stuck": (
                     self._config.consecutive_silences_for_stuck
                 ),
@@ -405,7 +391,6 @@ class SignalClassifier:
                 }
                 for event in self._level_changes
             ],
-            "fluent_streak": self._fluent_streak,
             "silence_streak": self._silence_streak,
             "last_signal": (
                 self._last_signal.value if self._last_signal is not None else None
@@ -448,35 +433,9 @@ class SignalClassifier:
             )
             for raw in mapping_list(data["level_changes"])
         ]
-        self._fluent_streak = int(data.get("fluent_streak", 0))
         self._silence_streak = int(data.get("silence_streak", 0))
         last = data.get("last_signal")
         self._last_signal = None if last is None else TurnSignal(str(last))
-
-    def _track_fluent_streak(self, signal: TurnSignal, *, at: float) -> None:
-        """Upgrade one level per configured run of fluent turns.
-
-        Only fluent signals can move the level; help/stuck/pending signals reset
-        the run and can never lower it. Upgrades stop at L5 with no no-op event.
-        """
-        if signal is not TurnSignal.FLUENT:
-            self._fluent_streak = 0
-            return
-
-        self._fluent_streak += 1
-        if self._fluent_streak < self._config.consecutive_fluent_for_upgrade:
-            return
-
-        self._fluent_streak = 0
-        if self._level >= MAX_LEVEL:
-            return
-        event = LevelChangeEvent(
-            at=at,
-            from_level=self._level,
-            to_level=self._level + 1,
-        )
-        self._level = event.to_level
-        self._level_changes.append(event)
 
 
 def _contains_cjk(text: str) -> bool:

@@ -1,23 +1,20 @@
-"""Session snapshot serialization and the parent keep/downgrade decision.
+"""Session snapshot serialization.
 
-``profile.py`` is the orchestrator. This module owns the JSON snapshot shape
-and the small amount of parent-decision state, so the orchestrator only wires
-its collaborators together. The snapshot continues the same session after a
-round-trip: level, history, ladder cursor, topic, pending intervention, reply
-pairing, latency samples and the parent decision all survive.
+``profile.py`` is the orchestrator. This module owns the JSON snapshot shape,
+so the orchestrator only wires its collaborators together. The snapshot
+continues the same session after a round-trip: level, history, ladder cursor,
+topic, pending intervention, reply pairing and latency samples all survive.
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any, cast
 
 from ..._util import optional_float
 from ..base import Mode, SessionLifecycleConfig
-from .report import ReportConfig
 from .scaffolding import Intervention, LadderStep
-from .signal_classifier import SignalClassifier
 from .voice_config import VoiceConfig
 
 STATE_VERSION = 1
@@ -39,35 +36,6 @@ def mode_or_fallback(value: object, fallback: Mode) -> Mode:
     return cast(Mode, value) if value in _MODE_VALUES else fallback
 
 
-@dataclass
-class ParentDecision:
-    """The parent's keep/downgrade choice for this session.
-
-    ``downgrade`` lowers the level one rung (floor L1) and records a
-    ``parent_downgrade`` event. Repeating the same decision is a no-op, so a
-    double-submitted request can never double-downgrade.
-    """
-
-    decision: str | None = None
-    applied_at: float | None = None
-
-    def apply(
-        self,
-        decision: str,
-        *,
-        at: float,
-        signals: SignalClassifier,
-    ) -> None:
-        if decision not in ("keep", "downgrade"):
-            raise ValueError(
-                f"decision must be 'keep' or 'downgrade', got {decision!r}"
-            )
-        if decision == "downgrade" and self.decision != "downgrade":
-            signals.record_parent_downgrade(at)
-        self.decision = decision
-        self.applied_at = at
-
-
 @dataclass(frozen=True)
 class SessionSnapshot:
     """Typed view of a deserialized session snapshot."""
@@ -79,7 +47,6 @@ class SessionSnapshot:
     mode: Mode
     voice: VoiceConfig
     lifecycle: SessionLifecycleConfig
-    report_config: ReportConfig
     signals: Mapping[str, Any]
     ladder: Mapping[str, Any]
     topics: Mapping[str, Any]
@@ -92,7 +59,6 @@ class SessionSnapshot:
     ai_text_by_seq: Mapping[int, str]
     turn_meta: Mapping[int, Mapping[str, object]]
     latency_samples: tuple[float, ...]
-    parent: ParentDecision = field(default_factory=ParentDecision)
 
 
 def dump_snapshot(
@@ -104,7 +70,6 @@ def dump_snapshot(
     mode: Mode,
     voice: VoiceConfig,
     lifecycle: SessionLifecycleConfig,
-    report_config: ReportConfig,
     signals: Mapping[str, Any],
     ladder: Mapping[str, Any],
     topics: Mapping[str, Any],
@@ -117,7 +82,6 @@ def dump_snapshot(
     ai_text_by_seq: Mapping[int, str],
     turn_meta: Mapping[int, Mapping[str, object]],
     latency_samples: list[float],
-    parent: ParentDecision,
 ) -> dict[str, object]:
     """Serialize the whole session into a JSON-serializable snapshot."""
     return {
@@ -139,7 +103,6 @@ def dump_snapshot(
             "scaffold_silence_seconds": lifecycle.scaffold_silence_seconds,
             "away_silence_seconds": lifecycle.away_silence_seconds,
         },
-        "report_config": report_config.to_dict(),
         "signals": dict(signals),
         "ladder": dict(ladder),
         "topics": dict(topics),
@@ -163,10 +126,6 @@ def dump_snapshot(
             str(seq): dict(meta) for seq, meta in turn_meta.items()
         },
         "latency_samples": list(latency_samples),
-        "parent": {
-            "decision": parent.decision,
-            "applied_at": parent.applied_at,
-        },
     }
 
 
@@ -194,15 +153,11 @@ def load_snapshot(data: Mapping[str, Any]) -> SessionSnapshot:
     ):
         raise ValueError("state signal/ladder/topic entries must be objects")
 
-    report_config = data.get("report_config")
     session = data.get("session", {})
     session_data = session if isinstance(session, Mapping) else {}
 
     ai_texts = data.get("ai_text_by_seq", {})
     turn_meta = data.get("turn_meta", {})
-    parent = data.get("parent", {})
-    parent_data = parent if isinstance(parent, Mapping) else {}
-    decision = parent_data.get("decision")
 
     return SessionSnapshot(
         session_id=str(data["session_id"]),
@@ -222,11 +177,6 @@ def load_snapshot(data: Mapping[str, Any]) -> SessionSnapshot:
                 lifecycle["scaffold_silence_seconds"]
             ),
             away_silence_seconds=float(lifecycle["away_silence_seconds"]),
-        ),
-        report_config=(
-            ReportConfig.from_dict(report_config)
-            if isinstance(report_config, Mapping)
-            else ReportConfig()
         ),
         signals=signals,
         ladder=ladder,
@@ -260,9 +210,5 @@ def load_snapshot(data: Mapping[str, Any]) -> SessionSnapshot:
         ),
         latency_samples=tuple(
             float(value) for value in data.get("latency_samples", [])
-        ),
-        parent=ParentDecision(
-            decision=None if decision is None else str(decision),
-            applied_at=optional_float(parent_data.get("applied_at")),
         ),
     )

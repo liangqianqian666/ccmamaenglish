@@ -320,3 +320,22 @@ class ParentReportAware(Protocol):
     """Optional: builds the parent report when the session ends."""
 
     def build_parent_report(self) -> dict[str, object]: ...
+
+
+@runtime_checkable
+class ParentCommandAware(Protocol):
+    """Optional: a profile that accepts live commands from the Parent Panel.
+
+    ADR-0004 / ADR-0005: the parent nudges the level by hand and can end the
+    session with a gentle goodbye. Both return the instruction the gateway
+    should apply; ``on_parent_exit`` returns a goodbye with
+    ``end_session=True``.
+    """
+
+    def on_parent_level_adjust(self, delta: int) -> TurnInstruction:
+        """Adjust the level by ``delta`` (clamped to L1..L5)."""
+        ...
+
+    def on_parent_exit(self) -> TurnInstruction:
+        """Return the goodbye instruction; the gateway ends the session."""
+        ...

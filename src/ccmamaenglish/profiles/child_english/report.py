@@ -1,20 +1,18 @@
 """The structured parent report for one child-English session.
 
 The report is the single data source for the parent backend. It contains only
-text and metrics -- never audio. :class:`ReportConfig` owns the one product
-decision the report makes: when to suggest a downgrade. The assembly itself
-stays in :mod:`report` so the profile orchestrator only collects its state and
-hands it over.
+text and metrics -- never audio. ADR-0004 removed the post-hoc downgrade
+recommendation: the parent adjusts the level live from the Parent Panel, so
+the report keeps the `metrics` summary and the `level_change_events` history.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Any
 
-from ..._util import WORD_RE, require_positive_int, require_positive_number
+from ..._util import WORD_RE
 from ...report_store import persist_parent_report
 from ..base import MIN_LEVEL, Mode
 from .signal_classifier import (
@@ -25,18 +23,13 @@ from .signal_classifier import (
 )
 
 __all__ = [
-    "ReportConfig",
     "ReportInput",
     "ReportTurn",
     "build_parent_report",
     "extract_english_words",
     "iso_utc",
     "persist_parent_report",
-    "suggested_action",
 ]
-
-DEFAULT_DOWNGRADE_STUCK_RATIO = 0.4
-DEFAULT_DOWNGRADE_MIN_TURNS = 10
 
 #: PENDING is the classifier's "no committed child turn" value. The report
 #: schema names that case ``silence``.
@@ -50,64 +43,9 @@ _SIGNAL_TO_REPORT: dict[TurnSignal, str] = {
 _STUCK_SIGNALS = frozenset({TurnSignal.HELP, TurnSignal.STUCK})
 
 
-@dataclass(frozen=True)
-class ReportConfig:
-    """Thresholds for the report's ``suggested_action`` recommendation.
-
-    A session suggests a one-level downgrade when at least
-    ``downgrade_stuck_ratio`` of the child's turns were stuck and the session
-    had at least ``downgrade_min_turns`` turns to judge from. Downgrades never
-    go below L1.
-    """
-
-    downgrade_stuck_ratio: float = DEFAULT_DOWNGRADE_STUCK_RATIO
-    downgrade_min_turns: int = DEFAULT_DOWNGRADE_MIN_TURNS
-
-    def __post_init__(self) -> None:
-        ratio = require_positive_number(
-            self.downgrade_stuck_ratio, "downgrade_stuck_ratio"
-        )
-        if ratio > 1:
-            raise ValueError(
-                "downgrade_stuck_ratio must be greater than 0 and at most 1"
-            )
-        require_positive_int(self.downgrade_min_turns, "downgrade_min_turns")
-
-    def to_dict(self) -> dict[str, object]:
-        return {
-            "downgrade_stuck_ratio": self.downgrade_stuck_ratio,
-            "downgrade_min_turns": self.downgrade_min_turns,
-        }
-
-    @classmethod
-    def from_dict(cls, data: Mapping[str, Any]) -> ReportConfig:
-        return cls(
-            downgrade_stuck_ratio=data["downgrade_stuck_ratio"],
-            downgrade_min_turns=data["downgrade_min_turns"],
-        )
-
-
 def iso_utc(timestamp: float) -> str:
     """Render a wall-clock timestamp as an ISO8601 UTC string."""
     return datetime.fromtimestamp(timestamp, tz=timezone.utc).isoformat()
-
-
-def suggested_action(
-    *,
-    stuck_count: int,
-    total_turns: int,
-    final_level: int,
-    config: ReportConfig,
-) -> tuple[str, int | None]:
-    """Return ``(action, suggested_level)`` for the session summary.
-
-    The floor is L1: at the lowest level the action can still be
-    ``suggest_downgrade`` but the suggested level stays 1.
-    """
-    ratio = stuck_count / max(total_turns, 1)
-    if total_turns >= config.downgrade_min_turns and ratio >= config.downgrade_stuck_ratio:
-        return "suggest_downgrade", max(MIN_LEVEL, final_level - 1)
-    return "keep", None
 
 
 @dataclass(frozen=True)
@@ -141,9 +79,6 @@ class ReportInput:
     scaffold_count: int
     latency_samples: Sequence[float]
     vocab_pool: Sequence[str]
-    parent_decision: str | None
-    parent_applied_at: float | None
-    config: ReportConfig
 
 
 def extract_english_words(transcripts: Sequence[str]) -> tuple[str, ...]:
@@ -163,12 +98,6 @@ def build_parent_report(payload: ReportInput) -> dict[str, object]:
     rather than an invented value).
     """
     total_turns = len(payload.turns)
-    action, suggested_level = suggested_action(
-        stuck_count=payload.stuck_count,
-        total_turns=total_turns,
-        final_level=payload.final_level,
-        config=payload.config,
-    )
 
     ended = payload.ended_at if payload.ended_at is not None else payload.started_at
     started = payload.started_at if payload.started_at is not None else ended
@@ -217,8 +146,6 @@ def build_parent_report(payload: ReportInput) -> dict[str, object]:
             "duration_seconds": duration,
             "initial_level": payload.initial_level,
             "final_level": payload.final_level,
-            "suggested_action": action,
-            "suggested_level": suggested_level,
         },
         "metrics": {
             "total_turns": total_turns,
@@ -239,15 +166,6 @@ def build_parent_report(payload: ReportInput) -> dict[str, object]:
         },
         "level_change_events": events,
         "turns": report_turns,
-        "parent_action": {
-            "suggested_action": action,
-            "parent_decision": payload.parent_decision,
-            "applied_at": (
-                iso_utc(payload.parent_applied_at)
-                if payload.parent_applied_at is not None
-                else None
-            ),
-        },
     }
 
 

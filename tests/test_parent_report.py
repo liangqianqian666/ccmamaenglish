@@ -15,16 +15,12 @@ import pytest
 
 from ccmamaenglish.profiles.base import AgentProfile, Utterance
 from ccmamaenglish.profiles.child_english import ChildEnglishProfile
-from ccmamaenglish.profiles.child_english.report import (
-    ReportConfig,
-    persist_parent_report,
-)
+from ccmamaenglish.profiles.child_english.report import persist_parent_report
 from ccmamaenglish.profiles.stub import StubProfile
 
 _ENV_VARS = (
     "CC_CHILD_AGE",
     "CC_INITIAL_LEVEL_OVERRIDE",
-    "CC_FLUENT_UPGRADE_STREAK",
     "CC_STUCK_SILENCE_STREAK",
     "CC_LONG_SILENCE_SECONDS",
     "CC_LOW_CONFIDENCE_THRESHOLD",
@@ -104,6 +100,9 @@ def _drive_report_session() -> ChildEnglishProfile:
         end=4.0,
         ai_text="You like to run.",
     )
+    # Fluent turns no longer auto-upgrade (ADR-0004): the parent raises the
+    # level by hand from the Parent Panel.
+    profile.on_parent_level_adjust(1)
     _speak(profile, "我不知道。", start=5.0, end=6.0, ai_text="Try again.")
     _speak(profile, "", confidence=None, start=7.0, end=8.0)
     _speak(profile, "banana", start=9.0, end=10.0, ai_text="Banana!")
@@ -128,7 +127,6 @@ def test_parent_report_has_the_full_part_a_shape_and_metrics() -> None:
         "metrics",
         "level_change_events",
         "turns",
-        "parent_action",
     }
     session = report["session"]
     assert set(session) == {
@@ -139,8 +137,6 @@ def test_parent_report_has_the_full_part_a_shape_and_metrics() -> None:
         "duration_seconds",
         "initial_level",
         "final_level",
-        "suggested_action",
-        "suggested_level",
     }
     assert session["session_id"] == "session-123"
     assert session["child_id"] == "child-9"
@@ -149,8 +145,6 @@ def test_parent_report_has_the_full_part_a_shape_and_metrics() -> None:
     assert session["duration_seconds"] == 300
     assert session["initial_level"] == 2
     assert session["final_level"] == 3
-    assert session["suggested_action"] == "keep"
-    assert session["suggested_level"] is None
 
     metrics = report["metrics"]
     assert set(metrics) == {
@@ -181,15 +175,8 @@ def test_parent_report_has_the_full_part_a_shape_and_metrics() -> None:
     event = report["level_change_events"][0]
     assert set(event) == {"at", "from", "to", "reason"}
     assert event["from"] == 2 and event["to"] == 3
-    assert event["reason"] == "auto_upgrade"
-    assert datetime.fromisoformat(event["at"]).timestamp() == 4.0
-
-    parent = report["parent_action"]
-    assert parent == {
-        "suggested_action": "keep",
-        "parent_decision": None,
-        "applied_at": None,
-    }
+    assert event["reason"] == "parent_adjust"
+    assert datetime.fromisoformat(event["at"]).timestamp() == SESSION_END
 
 
 def test_turns_pair_assistant_text_map_pending_to_silence_and_highlight_stuck() -> None:
@@ -219,7 +206,7 @@ def test_turns_pair_assistant_text_map_pending_to_silence_and_highlight_stuck() 
     assert turns[3]["ai_text"] == ""
     assert turns[4]["ai_text"] == "Banana!"
     assert all(turn["ai_mode"] in ("immersion", "scaffolding") for turn in turns)
-    assert [turn["ai_level"] for turn in turns] == [2, 3, 3, 3, 3]
+    assert [turn["ai_level"] for turn in turns] == [2, 2, 3, 3, 3]
     assert [turn["is_stuck_highlight"] for turn in turns] == [
         False,
         False,
@@ -296,92 +283,6 @@ def test_vocabulary_counts_unique_words_and_final_level_hits() -> None:
     assert metrics["vocab_target_hit"] == 1
 
 
-def _drive_turns(
-    profile: ChildEnglishProfile, *, fluent: int, help_turns: int
-) -> None:
-    score = 0
-    for index in range(fluent + help_turns):
-        start = float(index * 2)
-        if index < help_turns:
-            _speak(profile, "我不知道。", start=start, end=start + 1.0)
-        else:
-            _speak(profile, "I see a cat.", start=start, end=start + 1.0)
-        score += 1
-    assert score == fluent + help_turns
-
-
-def test_suggested_action_flips_at_the_threshold_and_is_configurable() -> None:
-    at_threshold = ChildEnglishProfile(
-        initial_level_override=2, clock=FixedClock(SESSION_START, SESSION_END)
-    )
-    at_threshold.on_session_start()
-    _drive_turns(at_threshold, fluent=6, help_turns=4)
-    session = at_threshold.build_parent_report()["session"]
-    assert session["suggested_action"] == "suggest_downgrade"
-    assert session["suggested_level"] == session["final_level"] - 1
-
-    below = ChildEnglishProfile(
-        initial_level_override=2, clock=FixedClock(SESSION_START, SESSION_END)
-    )
-    below.on_session_start()
-    _drive_turns(below, fluent=7, help_turns=3)
-    assert below.build_parent_report()["session"]["suggested_action"] == "keep"
-
-    # The ratio is configurable: 3/10 crosses a 0.3 threshold.
-    lowered_ratio = ChildEnglishProfile(
-        initial_level_override=2,
-        clock=FixedClock(SESSION_START, SESSION_END),
-        report_config=ReportConfig(downgrade_stuck_ratio=0.3),
-    )
-    lowered_ratio.on_session_start()
-    _drive_turns(lowered_ratio, fluent=7, help_turns=3)
-    assert (
-        lowered_ratio.build_parent_report()["session"]["suggested_action"]
-        == "suggest_downgrade"
-    )
-
-    # The minimum turn count is configurable: ten turns no longer qualifies.
-    higher_minimum = ChildEnglishProfile(
-        initial_level_override=2,
-        clock=FixedClock(SESSION_START, SESSION_END),
-        report_config=ReportConfig(downgrade_min_turns=20),
-    )
-    higher_minimum.on_session_start()
-    _drive_turns(higher_minimum, fluent=6, help_turns=4)
-    assert (
-        higher_minimum.build_parent_report()["session"]["suggested_action"] == "keep"
-    )
-
-
-def test_suggested_level_is_floored_at_level_one() -> None:
-    profile = ChildEnglishProfile(
-        initial_level_override=1, clock=FixedClock(SESSION_START, SESSION_END)
-    )
-    profile.on_session_start()
-    _drive_turns(profile, fluent=0, help_turns=10)
-
-    session = profile.build_parent_report()["session"]
-
-    assert session["final_level"] == 1
-    assert session["suggested_action"] == "suggest_downgrade"
-    assert session["suggested_level"] == 1
-
-
-@pytest.mark.parametrize(
-    "kwargs",
-    [
-        {"downgrade_stuck_ratio": 0.0},
-        {"downgrade_stuck_ratio": 1.1},
-        {"downgrade_stuck_ratio": "high"},
-        {"downgrade_min_turns": 0},
-        {"downgrade_min_turns": True},
-    ],
-)
-def test_invalid_report_config_is_rejected(kwargs: dict[str, Any]) -> None:
-    with pytest.raises((TypeError, ValueError)):
-        ReportConfig(**kwargs)
-
-
 def test_report_is_json_serializable_and_contains_no_audio() -> None:
     profile = _drive_report_session()
 
@@ -404,61 +305,15 @@ def test_report_is_json_serializable_and_contains_no_audio() -> None:
     walk(report)
 
 
-def test_parent_keep_decision_records_the_timestamp_without_changing_level() -> None:
+def test_report_has_no_post_hoc_downgrade_fields() -> None:
     profile = _drive_report_session()
 
-    profile.apply_parent_decision("keep", at=SESSION_END + 5)
     report = profile.build_parent_report()
 
-    parent = report["parent_action"]
-    assert parent["suggested_action"] == "keep"
-    assert parent["parent_decision"] == "keep"
-    assert datetime.fromisoformat(parent["applied_at"]).timestamp() == SESSION_END + 5
-    assert report["session"]["final_level"] == 3
-
-
-def test_parent_downgrade_decision_lowers_one_level_and_records_the_event() -> None:
-    profile = _drive_report_session()
-    level_before = profile.level
-
-    profile.apply_parent_decision("downgrade", at=SESSION_END + 10)
-    report = profile.build_parent_report()
-
-    assert profile.level == level_before - 1
-    assert report["session"]["final_level"] == level_before - 1
-    assert report["parent_action"]["parent_decision"] == "downgrade"
-    event = report["level_change_events"][-1]
-    assert event["from"] == level_before
-    assert event["to"] == level_before - 1
-    assert event["reason"] == "parent_downgrade"
-    assert datetime.fromisoformat(event["at"]).timestamp() == SESSION_END + 10
-
-    # A repeated downgrade call does not double-apply.
-    profile.apply_parent_decision("downgrade", at=SESSION_END + 20)
-    assert profile.level == level_before - 1
-
-
-def test_parent_downgrade_at_level_one_is_floored_without_a_no_op_event() -> None:
-    profile = ChildEnglishProfile(
-        initial_level_override=1, clock=FixedClock(SESSION_START, SESSION_END)
-    )
-    profile.on_session_start()
-
-    profile.apply_parent_decision("downgrade", at=SESSION_END)
-    report = profile.build_parent_report()
-
-    assert report["session"]["final_level"] == 1
-    assert report["parent_action"]["parent_decision"] == "downgrade"
-    assert report["level_change_events"] == []
-
-
-@pytest.mark.parametrize("decision", ["UPGRADE", "", "maybe"])
-def test_unknown_parent_decision_is_rejected(decision: str) -> None:
-    profile = ChildEnglishProfile(clock=FixedClock(SESSION_START))
-    profile.on_session_start()
-
-    with pytest.raises(ValueError):
-        profile.apply_parent_decision(decision, at=SESSION_END)
+    assert "parent_action" not in report
+    assert "suggested_action" not in report["session"]
+    assert "suggested_level" not in report["session"]
+    assert not hasattr(profile, "apply_parent_decision")
 
 
 def test_state_round_trip_continues_the_same_session() -> None:
@@ -469,11 +324,10 @@ def test_state_round_trip_continues_the_same_session() -> None:
         child_id="child-7",
     )
     profile.on_session_start()
-    # One fluent turn leaves a fluent streak of one: after the round-trip the
-    # next fluent turn must upgrade the level.
     _speak(profile, "I like dinosaurs.", start=1.0, end=2.0, ai_text="Dinosaurs!")
     profile.record_response_latency(321.0)
-    profile.apply_parent_decision("keep", at=3.0)
+    # A manual level change must survive the snapshot round-trip (ADR-0004).
+    profile.on_parent_level_adjust(1)
 
     data = json.loads(json.dumps(profile.dump_state()))
     restored = ChildEnglishProfile.load_state(data, clock=FixedClock(SESSION_END))
@@ -481,7 +335,7 @@ def test_state_round_trip_continues_the_same_session() -> None:
     assert isinstance(restored, AgentProfile)
     assert restored.session_id == profile.session_id == "round-trip"
     assert restored.child_id == profile.child_id == "child-7"
-    assert restored.level == profile.level == 1
+    assert restored.level == profile.level == 2
     assert restored.turns == profile.turns
     assert restored.silences == profile.silences
     assert restored.level_changes == profile.level_changes
@@ -490,15 +344,14 @@ def test_state_round_trip_continues_the_same_session() -> None:
     assert restored.scaffold_count == profile.scaffold_count
     assert restored.on_turn_end().topic_hint == "dinosaurs"
 
-    # Continue: the restored fluent streak makes this the second fluent turn.
+    # Continue: fluent turns no longer change the level.
     _speak(restored, "I see a cat.", start=3.0, end=4.0)
 
     assert restored.level == 2
-    assert profile.level == 1
     report = restored.build_parent_report()
     assert report["metrics"]["avg_response_latency_ms"] == 321
     assert report["turns"][0]["ai_text"] == "Dinosaurs!"
-    assert report["parent_action"]["parent_decision"] == "keep"
+    assert report["level_change_events"][0]["reason"] == "parent_adjust"
 
 
 def test_dump_state_is_json_serializable_and_keeps_the_pending_ladder_step() -> None:

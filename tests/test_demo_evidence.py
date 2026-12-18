@@ -30,7 +30,6 @@ def test_evidence_report_has_the_parent_report_shape() -> None:
         "metrics",
         "level_change_events",
         "turns",
-        "parent_action",
     }
     assert set(report["session"]) == {
         "session_id",
@@ -40,8 +39,6 @@ def test_evidence_report_has_the_parent_report_shape() -> None:
         "duration_seconds",
         "initial_level",
         "final_level",
-        "suggested_action",
-        "suggested_level",
     }
     assert set(report["metrics"]) == {
         "total_turns",
@@ -58,7 +55,7 @@ def test_evidence_report_has_the_parent_report_shape() -> None:
     }
 
 
-def test_evidence_report_contains_an_upgrade_and_scaffolding() -> None:
+def test_evidence_report_contains_a_parent_level_change_and_scaffolding() -> None:
     report, _ = build_demo_evidence()
 
     session = report["session"]
@@ -68,7 +65,7 @@ def test_evidence_report_contains_an_upgrade_and_scaffolding() -> None:
     assert session["initial_level"] == 2
     assert session["final_level"] == 3
     assert events
-    assert events[0]["reason"] == "auto_upgrade"
+    assert events[0]["reason"] == "parent_adjust"
     assert events[0]["from"] == 2
     assert events[0]["to"] == 3
     assert report["metrics"]["scaffold_count"] >= 1
@@ -115,7 +112,11 @@ def test_evidence_summary_shows_the_scripted_moments() -> None:
     assert any(event["text"] for event in proactive)
     assert any(event["end_session"] is True for event in proactive)
     assert [event["text"] for event in proactive if event["end_session"]][0]
-    assert summary["auto_upgrade"] == {"from": 2, "to": 3, "reason": "auto_upgrade"}
+    assert summary["level_change"] == {
+        "from": 2,
+        "to": 3,
+        "reason": "parent_adjust",
+    }
     assert len(summary["scaffold_steps"]) >= 2
 
 

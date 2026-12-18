@@ -32,6 +32,10 @@ _Avoid_: drill, 强制输出, target practice
 只包含问候或填充词的儿童轮次；得到温暖自然的回应，不触发 Level 操练。
 _Avoid_: drill turn
 
+**Transcript**：
+孩子一句话被 ASR 识别出的原文文本；家长面板按「孩子原话 + AI 回复」成对显示。
+_Avoid_: 识别文本, 识别到的语言, 识别结果, 原话
+
 **Conversation Stage**：
 warm-up 或 conversation 两者之一；决定下一句回复的语气与教学姿态。进入 conversation 后一直跟随孩子，不再单独设立 lesson 阶段。
 _Avoid_: phase, mode（mode 专指 immersion / scaffolding）, bridge, lesson
@@ -39,6 +43,12 @@ _Avoid_: phase, mode（mode 专指 immersion / scaffolding）, bridge, lesson
 **Guard Mode**：
 网关对待老师回复的方式：原样说出、记录其 Level 适配度，或仅在离线实验中改写。
 _Avoid_: 线上约束执行
+
+## Parent Supervision
+
+**Parent Panel**：
+孩子屏上默认隐藏、家长可展开的控制区，含当前难度、难度±、转写显示开关、退出聊天；与运营方「管理后台」是两回事。
+_Avoid_: 家长控制台, 家长后台, 家长模式
 
 ## Account & Entitlement
 

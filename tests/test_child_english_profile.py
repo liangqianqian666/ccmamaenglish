@@ -23,7 +23,6 @@ from ccmamaenglish.profiles.child_english.constraint_cards import (
     DATA_PACKAGE,
     load_constraint_book,
 )
-from ccmamaenglish.profiles.child_english.signal_classifier import SignalConfig
 from ccmamaenglish.profiles.child_english.voice_config import (
     DEFAULT_VOICE_CONFIG,
     DEFAULT_VOICE_ID,
@@ -93,7 +92,6 @@ def test_conversation_moves_from_warmup_to_child_led_conversation(
     _clear_level_env(monkeypatch)
     profile = ChildEnglishProfile(
         initial_level_override=5,
-        signal_config=SignalConfig(consecutive_fluent_for_upgrade=99),
     )
 
     start = profile.on_session_start()
@@ -132,7 +130,6 @@ def test_a_greeting_after_conversation_still_gets_a_warm_reply(
     _clear_level_env(monkeypatch)
     profile = ChildEnglishProfile(
         initial_level_override=5,
-        signal_config=SignalConfig(consecutive_fluent_for_upgrade=99),
     )
     profile.on_session_start()
     for index in range(3):
@@ -154,7 +151,6 @@ def test_conversation_prompt_offers_seed_only_without_a_child_topic(
     _clear_level_env(monkeypatch)
     profile = ChildEnglishProfile(
         initial_level_override=5,
-        signal_config=SignalConfig(consecutive_fluent_for_upgrade=99),
     )
     profile.on_session_start()
     for index in range(3):
@@ -428,7 +424,6 @@ def test_every_level_prompt_has_ceiling_and_follow_child_guidance(
     _clear_level_env(monkeypatch)
     profile = ChildEnglishProfile(
         initial_level_override=level,
-        signal_config=SignalConfig(consecutive_fluent_for_upgrade=99),
     )
     prompt = _advance_to_conversation(profile)
 
@@ -459,11 +454,9 @@ def test_level_one_and_level_five_prompts_are_clearly_different(
     _clear_level_env(monkeypatch)
     low_profile = ChildEnglishProfile(
         initial_level_override=1,
-        signal_config=SignalConfig(consecutive_fluent_for_upgrade=99),
     )
     high_profile = ChildEnglishProfile(
         initial_level_override=5,
-        signal_config=SignalConfig(consecutive_fluent_for_upgrade=99),
     )
     low = _advance_to_conversation(low_profile)
     high = _advance_to_conversation(high_profile)
@@ -502,7 +495,6 @@ def test_cards_are_data_driven_from_a_json_file(
     profile = ChildEnglishProfile(
         initial_level_override=1,
         constraint_book=load_constraint_book(path),
-        signal_config=SignalConfig(consecutive_fluent_for_upgrade=99),
     )
 
     card = profile.get_constraint_card(1)
