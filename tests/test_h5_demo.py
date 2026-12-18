@@ -203,6 +203,8 @@ def test_page_wires_the_parent_data_channel() -> None:
 
     for call in (
         "RoomEvent.DataReceived",
+        "RoomEvent.ParticipantDisconnected",
+        "history.back()",
         "publishData(",
         "topic: PARENT_TOPIC",
         "PARENT_TOPIC = 'cc-parent'",

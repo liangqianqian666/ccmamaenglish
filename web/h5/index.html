@@ -113,6 +113,7 @@
   const toggleTranscript = document.getElementById('toggle-transcript');
   const encoder = new TextEncoder();
   let autoScroll = true;
+  let exitRequested = false;
 
   let room = null;
   let running = false;
@@ -160,6 +161,7 @@
     toggleTranscript.textContent = '隐藏文本';
     toggleTranscript.setAttribute('aria-pressed', 'true');
     autoScroll = true;
+    exitRequested = false;
     levelEl.textContent = '-';
     levelDown.disabled = false;
     levelUp.disabled = false;
@@ -208,6 +210,7 @@
   });
 
   exitChat.addEventListener('click', () => {
+    exitRequested = true;
     sendParentCommand({ type: 'parent.exit' });
   });
 
@@ -254,6 +257,19 @@
     r.on(RoomEvent.Disconnected, () => {
       room = null;
       setRunning(false);
+    });
+
+    // The session ends when the agent leaves the room (退出聊天, away goodbye,
+    // session cap): reset to the start state. If the page was opened from the
+    // parent app (e.g. the child profile page) and the parent asked to exit,
+    // go back there.
+    r.on(RoomEvent.ParticipantDisconnected, () => {
+      if (r !== room) return;
+      const goBack = exitRequested && Boolean(document.referrer);
+      exitRequested = false;
+      end().then(() => {
+        if (goBack) window.history.back();
+      }).catch((err) => console.error(err));
     });
 
     r.on(RoomEvent.AudioPlaybackStatusChanged, () => {
