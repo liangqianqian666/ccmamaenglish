@@ -11,7 +11,7 @@
         --sky:#a7c8f2;--sky-soft:#e3f0ff;--orange:#f5a65b;--orange-deep:#e2873a;
         --yellow:#fbe08a;--yellow-soft:#fff3c9;--cream-light:#fffaf0;--paper:#fffdf8}
   html,body{height:100%;margin:0;overflow:hidden;background:#fff4de}
-  body{display:flex;flex-direction:column;-webkit-user-select:none;user-select:none;
+  body{height:100dvh;display:flex;flex-direction:column;-webkit-user-select:none;user-select:none;
        touch-action:manipulation;-webkit-tap-highlight-color:transparent;color:var(--navy);
        font-family:ui-rounded,"SF Pro Rounded","PingFang SC","Hiragino Sans GB",system-ui,sans-serif;
        background:radial-gradient(circle at 86% 10%,#f8d978 0 42px,#fbe08a 43px 48px,transparent 49px),
@@ -35,7 +35,7 @@
   #topbar #exit-chat{background:var(--sky-soft)}
   #stage{position:relative;z-index:1;flex:1 1 auto;min-height:0;display:flex;flex-direction:column;
        align-items:center;justify-content:center;gap:8px;padding:2px 18px 10px}
-  .mascot-wrap{position:relative;width:clamp(100px,min(40vmin,17vh),200px)}
+  .mascot-wrap{position:relative;width:clamp(60px,min(38vmin,12.5vh),190px)}
   .mascot{position:relative;z-index:1;width:100%;height:auto;display:block;
        filter:drop-shadow(0 5px 0 rgba(19,58,115,.14))}
   .moon{position:absolute;z-index:0;width:48%;height:auto;left:-19%;top:4%}
@@ -47,7 +47,7 @@
   .chip.hi::before{content:"Hi"}
   .chip.abc{bottom:15%;right:-5%;transform:rotate(7deg)}
   .chip.abc::before{content:"ABC"}
-  #btn{width:clamp(80px,min(25vmin,11vh),132px);aspect-ratio:1;padding:0;border:4px solid var(--navy);
+  #btn{width:clamp(56px,min(24vmin,9.5vh),120px);aspect-ratio:1;padding:0;border:4px solid var(--navy);
        border-radius:50%;background:linear-gradient(160deg,#f9b877,var(--orange));color:#fff;
        box-shadow:0 7px 0 var(--navy-deep),0 14px 26px rgba(19,58,115,.2);
        display:grid;place-items:center;cursor:pointer}
@@ -59,9 +59,9 @@
   #btn[data-state="playing"] .pause{display:block}
   /* Latest line as a speech bubble; filled by JS, hidden while idle. */
   .current-line{max-width:min(94%,440px);display:flex;gap:8px;align-items:flex-start;text-align:left;
-       background:var(--paper);border:2.5px solid var(--navy);border-radius:22px;padding:9px 15px;
-       font-size:clamp(14px,4.2vw,18px);font-weight:800;line-height:1.35;color:var(--navy);
-       box-shadow:0 4px 0 var(--navy-shadow);max-height:min(92px,12vh);overflow:hidden}
+       background:var(--paper);border:2.5px solid var(--navy);border-radius:22px;padding:7px 12px;
+       font-size:clamp(13px,3.8vw,17px);font-weight:800;line-height:1.35;color:var(--navy);
+       box-shadow:0 4px 0 var(--navy-shadow);max-height:min(72px,10.5vh);overflow:hidden}
   .current-line[hidden]{display:none}
   .who-chip{flex:none;font-size:11px;font-weight:900;padding:2px 8px;border-radius:999px;margin-top:2px;
        background:var(--yellow);border:1.5px solid var(--navy);color:var(--navy)}
@@ -87,6 +87,12 @@
   .line-text{word-break:break-word}
   /* Audio elements stay in the DOM but are invisible and non-interactive. */
   .audio-sink{position:fixed;left:0;top:0;width:1px;height:1px;opacity:0;pointer-events:none}
+  /* Very short viewports (landscape phones): drop the mascot so the stage
+     never overflows into the header or the transcript sheet. */
+  @media (max-height:480px){
+    .mascot-wrap{display:none}
+    #transcript-area{height:42vh}
+  }
 </style>
 </head>
 <body>
