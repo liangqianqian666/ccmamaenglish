@@ -5,9 +5,10 @@ description = "CCmamaEnglish — screen-free English voice coach for young child
 license = {text = "PolyForm-Noncommercial-1.0.0"}
 requires-python = ">=3.10,<3.15"
 dependencies = [
-    "livekit-agents>=1.8.11,<1.9",
-    "livekit-plugins-aliyun>=1.8.10,<1.9",
-    "livekit-plugins-silero>=1.8.11,<1.9",
+    "livekit-agents==1.8.12",
+    "livekit-plugins-aliyun==1.8.10",
+    "livekit-plugins-silero==1.8.12",
+    "osc-data==0.3.2",
     "aiohttp>=3.10.10",
     "certifi>=2024.2.2",
     "numpy>=1.26",
@@ -16,8 +17,8 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = [
-    "mypy>=1.10",
-    "pytest>=8",
+    "mypy==2.4.1",
+    "pytest==9.2.0",
 ]
 
 [project.scripts]
