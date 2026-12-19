@@ -8,6 +8,8 @@
 - 已定决策 → `docs/adr/` ｜ 规格 → `specs/` ｜ Demo 手册 → `docs/DEMO.md`
 - LiveKit Agents 生命周期/事件注意点 → `docs/livekit-notes.md`（改网关事件桥或启动链路前读）
 - 品牌色板、logo 与人物素材 → `docs/BRAND.md`（源图在本地 `brand/`，已 gitignore，不入库）
+- 服务器部署、容器与回滚 → `deploy/README.md`
+- 上线统一 TODO（唯一真相源，私有仓） → `../ccmama-cloud/docs/TODO.md`
 
 ## 检查
 
