@@ -84,12 +84,12 @@
 
 - 新模块 `gateway/parent_channel.py` 定义 wire 协议（同一 topic `cc-parent`，JSON）：
   - H5 → 网关：`{"type": "parent.level_adjust", "delta": 1|-1}`、`{"type": "parent.exit"}`。
-  - 网关 → H5：`{"type": "level", "level": N}`、`{"type": "child_transcript", "text": "..."}`、`{"type": "assistant_transcript", "text": "..."}`。
+  - 网关 → H5：`{"type": "level", "level": N}`、`{"type": "child_name", "name": "..."}`、`{"type": "child_transcript", "text": "..."}`、`{"type": "assistant_transcript", "text": "..."}`。
   - `parse_parent_command(bytes|str)` 对未知/坏 JSON 返回 `None`。
 - `GatewayAgent` 新增注入点 `publisher: Callable[[dict], None]`（缺省为通过 `session.room_io.room.local_participant.publish_data(..., reliable=True, topic=...)` 发送，失败只记日志、best-effort）。
 - `GatewayAgent.handle_parent_command(command)`：`level_adjust` → 调用 `ParentCommandAware.on_parent_level_adjust` → `apply_instruction` → 下发 `level`；`exit` → 调用 `ParentCommandAware.on_parent_exit` → `_apply_and_react(..., end_reason=END_PARENT_EXIT)`。Profile 不实现 `ParentCommandAware` 时忽略。
 - `GatewayAgent.on_parent_data(data)`：解析并调度 `handle_parent_command`（无运行中 loop 时忽略）。
-- 下发时机：`on_enter` 下发当前 `level`；`on_user_turn_completed` 下发 `child_transcript`；`on_conversation_item` 的 assistant 文本下发 `assistant_transcript`。
+- 下发时机：`on_enter` 下发当前 `level`，且会话上下文带有孩子名字时下发 `child_name`（本地模式无名字则不发）；`on_user_turn_completed` 下发 `child_transcript`；`on_conversation_item` 的 assistant 文本下发 `assistant_transcript`。
 - 入口 `entrypoint` 监听 `room.on("data_received", ...)` 转发到 `agent.on_parent_data(packet.data)`。
 - `usage.py`：`EndReason` 增加 `parent_exit`，`END_REASONS` 五元组。
 
@@ -97,6 +97,7 @@
 
 - 一级界面：顶部 `#topbar`（当前难度数字、难度− / 难度+、退出聊天——`#exit-chat` 带 `hidden`，仅 `document.referrer` 有值时显示）、中间开始/暂停按钮、下半屏 `#transcript-area`（`height: 50vh` 转写滚动区 + 「隐藏文本 / 显示文本」开关）；没有「家长」入口和隐藏面板。
 - 转写区默认显示；列表行用 `textContent` 渲染（不用 `innerHTML`）；自动滚到底，用户上滑离开底部后暂停自动滚动、回到底部恢复；隐藏时区域收起。
+- 孩子侧说话人标签默认显示 `User`；收到 `child_name` 后改成孩子的名字，并把名字写入 `localStorage`（键 `ccmama.child_name`），下次打开直接显示缓存的名字。
 - `RoomEvent.ParticipantDisconnected`（agent 离开房间）→ 断开并回到开始状态；点过退出且 `document.referrer` 有值时 `history.back()`。
 - 数据收发使用 `room.on(RoomEvent.DataReceived, ...)` 与 `room.localParticipant.publishData(encoded, { reliable: true, topic: 'cc-parent' })`；`topic` 不符或 JSON 解析失败则忽略。
 - token：`tools/h5_demo.py` 里 `can_publish_data=True`（媒体源仍只允许 microphone）；每次 `/token` 请求签发一个新房间（每次开始/刷新都派发新 agent 会话）。

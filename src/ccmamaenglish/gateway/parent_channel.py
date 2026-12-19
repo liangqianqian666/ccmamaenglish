@@ -21,6 +21,7 @@ EXIT = "parent.exit"
 LEVEL = "level"
 CHILD_TRANSCRIPT = "child_transcript"
 ASSISTANT_TRANSCRIPT = "assistant_transcript"
+CHILD_NAME = "child_name"
 
 
 @dataclass(frozen=True)

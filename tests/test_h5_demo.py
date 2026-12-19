@@ -226,6 +226,8 @@ def test_page_wires_the_parent_data_channel() -> None:
         "parent.exit",
         "child_transcript",
         "assistant_transcript",
+        "child_name",
+        "localStorage",
         "textContent",
     ):
         assert call in html, f"page is missing {call}"

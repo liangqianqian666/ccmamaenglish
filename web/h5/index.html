@@ -166,9 +166,30 @@
   const currentLine = document.getElementById('current-line');
   const toggleTranscript = document.getElementById('toggle-transcript');
   const encoder = new TextEncoder();
+  const CHILD_NAME_KEY = 'ccmama.child_name';
   let autoScroll = true;
   let exitRequested = false;
   let currentTurn = null;
+  // Label shown for the child's lines: "User" until a child name arrives from
+  // the session context (child_name message); the name is cached locally so
+  // the next session shows it right away.
+  let childLabel = 'User';
+  try {
+    const cached = localStorage.getItem(CHILD_NAME_KEY);
+    if (cached && cached.trim()) childLabel = cached.trim();
+  } catch (_) { /* storage may be unavailable (private mode) */ }
+
+  function setChildName(name) {
+    if (typeof name !== 'string') return;
+    const cleaned = name.trim();
+    if (!cleaned || cleaned === childLabel) return;
+    childLabel = cleaned;
+    try { localStorage.setItem(CHILD_NAME_KEY, cleaned); } catch (_) {}
+    for (const who of transcriptEl.querySelectorAll('.line.child .who')) {
+      who.textContent = childLabel;
+    }
+    renderCurrentLine();
+  }
 
   // 退出聊天 goes back to the previous page (the parent app). Without a
   // previous page (e.g. the standalone demo opened by QR), keep it hidden.
@@ -246,7 +267,7 @@
     line.className = 'line ' + role;
     const who = document.createElement('span');
     who.className = 'who';
-    who.textContent = role === 'child' ? '孩子' : 'CC';
+    who.textContent = role === 'child' ? childLabel : 'CC';
     const body = document.createElement('span');
     body.className = 'line-text';
     body.textContent = text;
@@ -266,7 +287,7 @@
     currentLine.className = 'current-line ' + currentTurn.role;
     const who = document.createElement('span');
     who.className = 'who-chip';
-    who.textContent = currentTurn.role === 'child' ? '孩子' : 'CC';
+    who.textContent = currentTurn.role === 'child' ? childLabel : 'CC';
     const body = document.createElement('span');
     body.className = 'current-text';
     body.textContent = currentTurn.text;
@@ -278,6 +299,8 @@
     if (!msg || typeof msg !== 'object') return;
     if (msg.type === 'level' && typeof msg.level === 'number') {
       setLevel(msg.level);
+    } else if (msg.type === 'child_name') {
+      setChildName(msg.name);
     } else if (msg.type === 'child_transcript') {
       appendTranscriptLine('child', msg.text);
     } else if (msg.type === 'assistant_transcript') {

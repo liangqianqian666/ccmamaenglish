@@ -80,6 +80,7 @@ from .constraints import (
 from .metrics import DEFAULT_WINDOW_TURNS, TARGET_TTFT_MS, TurnLatencyCollector
 from .parent_channel import (
     ASSISTANT_TRANSCRIPT,
+    CHILD_NAME,
     CHILD_TRANSCRIPT,
     EXIT,
     LEVEL,
@@ -343,6 +344,7 @@ class GatewayAgent(Agent):
             await self._say_proactive(self._instruction.proactive_text)
         self._start_session_cap_watch()
         self._publish_level(self._instruction.level)
+        self._publish_child_name()
 
     async def _say_proactive(self, text: str) -> None:
         """Speak fixed proactive text and count its TTS characters."""
@@ -673,6 +675,12 @@ class GatewayAgent(Agent):
 
     def _publish_level(self, level: int) -> None:
         self._publish({"type": LEVEL, "level": level})
+
+    def _publish_child_name(self) -> None:
+        """Tell the child screen the child's name from the session context."""
+        name = self._context.child.name.strip()
+        if name:
+            self._publish({"type": CHILD_NAME, "name": name})
 
     def _parent_task_done(self, task: asyncio.Task[None]) -> None:
         self._parent_tasks.discard(task)

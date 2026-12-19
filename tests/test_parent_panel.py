@@ -19,6 +19,7 @@ from ccmamaenglish.gateway import parent_channel
 from ccmamaenglish.gateway.main import GatewayAgent, TtsEngineCache
 from ccmamaenglish.gateway.parent_channel import (
     ASSISTANT_TRANSCRIPT,
+    CHILD_NAME,
     CHILD_TRANSCRIPT,
     EXIT,
     LEVEL,
@@ -26,7 +27,8 @@ from ccmamaenglish.gateway.parent_channel import (
     ParentCommand,
     parse_parent_command,
 )
-from ccmamaenglish.profiles.base import TurnInstruction, Voice
+from ccmamaenglish.gateway.session_context import SessionContext
+from ccmamaenglish.profiles.base import ChildProfileInfo, TurnInstruction, Voice
 from ccmamaenglish.profiles.child_english import ChildEnglishProfile
 from ccmamaenglish.profiles.stub import StubProfile
 from tests.support.fakes import FakeEngine
@@ -64,6 +66,7 @@ def _agent(
     publisher: Any = None,
     speaker: Speaker | None = None,
     end_requester: EndRequester | None = None,
+    session_context: SessionContext | None = None,
 ) -> GatewayAgent:
     return GatewayAgent(
         profile=profile,
@@ -73,6 +76,7 @@ def _agent(
         speaker=speaker or Speaker(),
         request_session_end=end_requester or EndRequester(),
         publisher=publisher or RecordingPublisher(),
+        session_context=session_context,
         clock=lambda: 100.0,
     )
 
@@ -279,6 +283,30 @@ def test_on_enter_publishes_the_current_level() -> None:
     assert {"type": LEVEL, "level": 2} in publisher.messages
 
 
+def test_on_enter_publishes_the_child_name_when_the_session_context_has_one() -> None:
+    publisher = RecordingPublisher()
+    profile = ChildEnglishProfile(initial_level_override=2)
+    agent = _agent(
+        profile,
+        publisher=publisher,
+        session_context=SessionContext(child=ChildProfileInfo(name="Mia")),
+    )
+
+    asyncio.run(agent.on_enter())
+
+    assert {"type": CHILD_NAME, "name": "Mia"} in publisher.messages
+
+
+def test_on_enter_does_not_publish_a_child_name_in_local_mode() -> None:
+    publisher = RecordingPublisher()
+    profile = ChildEnglishProfile(initial_level_override=2)
+    agent = _agent(profile, publisher=publisher)
+
+    asyncio.run(agent.on_enter())
+
+    assert all(message["type"] != CHILD_NAME for message in publisher.messages)
+
+
 def test_child_and_assistant_transcripts_are_published_in_order() -> None:
     publisher = RecordingPublisher()
     profile = ChildEnglishProfile(initial_level_override=2)
@@ -329,6 +357,7 @@ def test_parent_channel_topic_and_message_types_are_stable() -> None:
     assert LEVEL == "level"
     assert CHILD_TRANSCRIPT == "child_transcript"
     assert ASSISTANT_TRANSCRIPT == "assistant_transcript"
+    assert CHILD_NAME == "child_name"
 
 
 def test_end_reason_constants_include_parent_exit() -> None:
