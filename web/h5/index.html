@@ -3,82 +3,115 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#f7e8c8">
+<meta name="theme-color" content="#ffe7b3">
 <meta name="referrer" content="no-referrer">
 <title>CC</title>
 <style>
-  html,body{height:100%;margin:0;overflow:hidden;background:#f7e8c8}
+  html,body{height:100%;margin:0;overflow:hidden;background:#fff4de}
   body{display:flex;flex-direction:column;-webkit-user-select:none;user-select:none;
-       touch-action:manipulation;-webkit-tap-highlight-color:transparent}
-  .scene{position:fixed;inset:0;width:100%;height:100%;pointer-events:none}
+       touch-action:manipulation;-webkit-tap-highlight-color:transparent;color:#5a4632;
+       font-family:ui-rounded,"SF Pro Rounded","PingFang SC","Hiragino Sans GB",system-ui,sans-serif;
+       background:radial-gradient(circle at 82% 11%,#ffe08a 0 44px,#ffd76a 45px 50px,transparent 51px),
+                  linear-gradient(180deg,#ffe7b3 0%,#fff4de 55%,#fffaf0 100%)}
+  /* Static warm sky with two clouds; no animation (silent screen). */
+  .scene{position:fixed;inset:0;pointer-events:none}
+  .scene::before,.scene::after{content:"";position:absolute;background:#fff;border-radius:999px;opacity:.9}
+  .scene::before{width:110px;height:34px;top:96px;left:16px}
+  .scene::after{width:76px;height:26px;top:154px;right:34px}
   /* Top row: current level, level ±, exit chat (Parent Panel, first level). */
   #topbar{position:relative;z-index:2;flex:none;display:flex;align-items:center;
-       justify-content:center;gap:8px;flex-wrap:wrap;
-       padding:max(10px,env(safe-area-inset-top)) 12px 6px;color:#5a4632;font-size:14px}
-  .panel-level{margin-right:4px}
-  #topbar button{border:0;border-radius:10px;padding:8px 12px;background:rgba(255,255,255,.78);
-       color:#5a4632;font:inherit;font-size:14px;cursor:pointer;
-       box-shadow:0 2px 8px rgba(90,70,50,.14)}
-  #topbar button:disabled{opacity:.45}
-  #stage{position:relative;z-index:1;flex:1 1 auto;min-height:0;display:grid;place-items:center}
-  #btn{width:34vmin;height:34vmin;border:0;border-radius:50%;
-       background:rgba(255,255,255,.78);color:#5a4632;
-       box-shadow:0 10px 30px rgba(90,70,50,.18),inset 0 0 0 1px rgba(255,255,255,.6);
+       justify-content:space-between;gap:6px;flex-wrap:wrap;
+       padding:max(12px,env(safe-area-inset-top)) 14px 4px;color:#5a4632;font-size:14px}
+  .panel-level{font-weight:800;font-size:13px;background:#fff;border:2px solid #6b543c;
+       border-radius:999px;padding:6px 12px;box-shadow:0 3px 0 rgba(107,84,60,.35)}
+  #level{font-weight:900}
+  #level-stars{letter-spacing:1px;font-weight:400}
+  .top-actions{display:flex;gap:6px;flex-wrap:wrap}
+  #topbar button{border:2px solid #6b543c;border-radius:999px;padding:6px 11px;background:#fff;
+       color:#5a4632;font:inherit;font-size:12px;font-weight:800;cursor:pointer;
+       box-shadow:0 3px 0 rgba(107,84,60,.35)}
+  #topbar button:active{transform:translateY(2px);box-shadow:0 1px 0 rgba(107,84,60,.35)}
+  #topbar button:disabled{opacity:.4}
+  #topbar #exit-chat{background:#ffd9c9}
+  #stage{position:relative;z-index:1;flex:1 1 auto;min-height:0;display:flex;flex-direction:column;
+       align-items:center;justify-content:center;gap:10px;padding:4px 18px 10px}
+  .mascot{width:clamp(64px,17vmin,90px);height:auto;filter:drop-shadow(0 4px 0 rgba(107,84,60,.2))}
+  #btn{width:clamp(104px,28vmin,146px);aspect-ratio:1;padding:0;border:4px solid #fff;border-radius:50%;
+       background:linear-gradient(160deg,#ff9a6b,#ff6f61);color:#fff;
+       box-shadow:0 8px 0 #d9534a,0 14px 30px rgba(217,83,74,.35);
        display:grid;place-items:center;cursor:pointer}
+  #btn:active{transform:translateY(5px);box-shadow:0 3px 0 #d9534a,0 8px 18px rgba(217,83,74,.3)}
   #btn:disabled{opacity:.55}
-  #btn svg{width:52%;height:52%}
+  #btn svg{width:46%;height:46%}
   #btn .pause{display:none}
   #btn[data-state="playing"] .play{display:none}
   #btn[data-state="playing"] .pause{display:block}
-  /* Lower half: the scrolling transcript, visible by default. */
+  /* Latest line as a speech bubble; filled by JS, hidden while idle. */
+  .current-line{max-width:min(94%,440px);display:flex;gap:8px;align-items:flex-start;text-align:left;
+       background:#fff;border:2.5px solid #6b543c;border-radius:22px;padding:9px 15px;
+       font-size:clamp(14px,4.2vw,18px);font-weight:800;line-height:1.35;color:#5a4632;
+       box-shadow:0 4px 0 rgba(107,84,60,.28);max-height:92px;overflow:hidden}
+  .current-line[hidden]{display:none}
+  .who-chip{flex:none;font-size:11px;font-weight:900;padding:2px 7px;border-radius:999px;margin-top:2px;
+       background:#ffd166;border:1.5px solid #6b543c}
+  .current-line.child .who-chip{background:#bfe6a8}
+  .current-text{word-break:break-word}
+  /* Lower half: speech-bubble transcript sheet, visible by default. */
   #transcript-area{position:relative;z-index:2;flex:none;height:50vh;display:flex;
-       flex-direction:column;gap:6px;padding:0 12px max(10px,env(safe-area-inset-bottom))}
+       flex-direction:column;gap:8px;padding:10px 14px max(12px,env(safe-area-inset-bottom));
+       background:#fffaf0;border-radius:26px 26px 0 0;border-top:2.5px solid #e8d5b5}
   #transcript-area.collapsed{height:auto}
-  #transcript-head{display:flex;justify-content:flex-end}
-  #toggle-transcript{border:0;border-radius:999px;padding:6px 12px;
-       background:rgba(255,255,255,.72);color:#5a4632;font:inherit;font-size:12px;
-       cursor:pointer;box-shadow:0 2px 8px rgba(90,70,50,.15)}
-  #transcript{flex:1 1 auto;min-height:0;overflow-y:auto;display:flex;flex-direction:column;
-       gap:6px;-webkit-overflow-scrolling:touch;padding:8px;border-radius:14px;
-       background:rgba(255,255,255,.82);color:#5a4632;font-size:14px;
-       box-shadow:0 6px 20px rgba(90,70,50,.14)}
+  #transcript-head{display:flex;justify-content:flex-end;flex:none}
+  #toggle-transcript{border:2px solid #6b543c;background:#fff;color:#5a4632;border-radius:999px;
+       padding:3px 10px;font:inherit;font-size:11px;font-weight:800;cursor:pointer}
+  #transcript{flex:1 1 auto;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;
+       display:flex;flex-direction:column;gap:7px;padding:2px 2px 4px}
   #transcript[hidden]{display:none}
-  .line{display:flex;gap:6px;line-height:1.35}
-  .who{flex:none;font-weight:600;opacity:.75}
-  .line.child .who{color:#3f6b3a}
-  .line.assistant .who{color:#8a5a1f}
+  .line{display:flex;gap:6px;align-items:flex-start;max-width:84%;padding:7px 11px;
+       border:2px solid #6b543c;border-radius:16px;font-size:13px;font-weight:700;
+       line-height:1.35;background:#fff}
+  .line.assistant{align-self:flex-start;background:#fff}
+  .line.child{align-self:flex-end;background:#d9f0c9;border-color:#4e7d42}
+  .who{flex:none;font-size:10px;font-weight:900;opacity:.65;margin-top:1px}
   .line-text{word-break:break-word}
   /* Audio elements stay in the DOM but are invisible and non-interactive. */
   .audio-sink{position:fixed;left:0;top:0;width:1px;height:1px;opacity:0;pointer-events:none}
 </style>
 </head>
 <body>
-<svg class="scene" viewBox="0 0 100 100" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
-  <rect width="100" height="100" fill="#f7e8c8"/>
-  <circle cx="50" cy="34" r="15" fill="#ffd98a"/>
-  <path d="M0 67 Q22 52 45 66 T100 65 V100 H0 Z" fill="#c7e6c3"/>
-  <path d="M0 78 Q28 66 55 78 T100 77 V100 H0 Z" fill="#a9d6a7"/>
-  <circle cx="24" cy="72" r="3" fill="#ffffff" opacity=".7"/>
-  <circle cx="78" cy="62" r="2" fill="#ffffff" opacity=".6"/>
-</svg>
+<div class="scene" aria-hidden="true"></div>
 
 <header id="topbar">
-  <span class="panel-level">当前难度 <strong id="level">-</strong></span>
-  <button id="level-down" type="button" aria-label="难度减">难度−</button>
-  <button id="level-up" type="button" aria-label="难度加">难度＋</button>
-  <button id="exit-chat" type="button" hidden>退出聊天</button>
+  <span class="panel-level">当前难度 <strong id="level">-</strong><span id="level-stars"></span></span>
+  <div class="top-actions">
+    <button id="level-down" type="button" aria-label="难度减">难度−</button>
+    <button id="level-up" type="button" aria-label="难度加">难度＋</button>
+    <button id="exit-chat" type="button" hidden>退出聊天</button>
+  </div>
 </header>
 
 <main id="stage">
+  <svg class="mascot" viewBox="0 0 120 120" aria-hidden="true">
+    <circle cx="60" cy="64" r="46" fill="#ffd166" stroke="#6b543c" stroke-width="4"/>
+    <circle cx="44" cy="57" r="6" fill="#5a4632"/>
+    <circle cx="76" cy="57" r="6" fill="#5a4632"/>
+    <path d="M43 75 Q60 92 77 75" stroke="#5a4632" stroke-width="6" fill="none" stroke-linecap="round"/>
+    <circle cx="30" cy="72" r="7" fill="#ff9a7a" opacity=".6"/>
+    <circle cx="90" cy="72" r="7" fill="#ff9a7a" opacity=".6"/>
+    <path d="M18 50 Q30 10 60 12 Q90 10 102 50" stroke="#6b543c" stroke-width="5" fill="none" stroke-linecap="round"/>
+    <rect x="10" y="44" width="12" height="22" rx="6" fill="#ff8f6b" stroke="#6b543c" stroke-width="3"/>
+    <rect x="98" y="44" width="12" height="22" rx="6" fill="#ff8f6b" stroke="#6b543c" stroke-width="3"/>
+  </svg>
   <button id="btn" data-state="paused" aria-label="开始">
     <svg class="play" viewBox="0 0 100 100" aria-hidden="true">
-      <path d="M34 22 L78 50 L34 78 Z" fill="currentColor"/>
+      <path d="M32 20 L80 50 L32 80 Z" fill="currentColor"/>
     </svg>
     <svg class="pause" viewBox="0 0 100 100" aria-hidden="true">
-      <rect x="30" y="24" width="14" height="52" rx="4" fill="currentColor"/>
-      <rect x="56" y="24" width="14" height="52" rx="4" fill="currentColor"/>
+      <rect x="28" y="22" width="15" height="56" rx="5" fill="currentColor"/>
+      <rect x="57" y="22" width="15" height="56" rx="5" fill="currentColor"/>
     </svg>
   </button>
+  <div id="current-line" class="current-line" hidden></div>
 </main>
 
 <section id="transcript-area">
@@ -105,15 +138,18 @@
   // Parent supervision controls live at the first level of the screen: the
   // top bar (level and exit) and the lower-half transcript scroll area.
   const levelEl = document.getElementById('level');
+  const levelStars = document.getElementById('level-stars');
   const levelDown = document.getElementById('level-down');
   const levelUp = document.getElementById('level-up');
   const exitChat = document.getElementById('exit-chat');
   const transcriptArea = document.getElementById('transcript-area');
   const transcriptEl = document.getElementById('transcript');
+  const currentLine = document.getElementById('current-line');
   const toggleTranscript = document.getElementById('toggle-transcript');
   const encoder = new TextEncoder();
   let autoScroll = true;
   let exitRequested = false;
+  let currentTurn = null;
 
   // 退出聊天 goes back to the previous page (the parent app). Without a
   // previous page (e.g. the standalone demo opened by QR), keep it hidden.
@@ -153,6 +189,7 @@
 
   function setLevel(level) {
     levelEl.textContent = String(level);
+    levelStars.textContent = '⭐'.repeat(level);
     levelDown.disabled = level <= 1;
     levelUp.disabled = level >= 5;
   }
@@ -166,13 +203,26 @@
     toggleTranscript.setAttribute('aria-pressed', 'true');
     autoScroll = true;
     exitRequested = false;
+    currentTurn = null;
+    currentLine.replaceChildren();
+    currentLine.className = 'current-line';
+    currentLine.hidden = true;
     levelEl.textContent = '-';
+    levelStars.textContent = '';
     levelDown.disabled = false;
     levelUp.disabled = false;
   }
 
+  // The newest line is shown as the big speech bubble; earlier lines move
+  // into the scrolling transcript sheet.
   function appendTranscriptLine(role, text) {
     if (typeof text !== 'string' || !text) return;
+    if (currentTurn) appendTranscriptBubble(currentTurn.role, currentTurn.text);
+    currentTurn = { role, text };
+    renderCurrentLine();
+  }
+
+  function appendTranscriptBubble(role, text) {
     const line = document.createElement('div');
     line.className = 'line ' + role;
     const who = document.createElement('span');
@@ -184,6 +234,25 @@
     line.append(who, body);
     transcriptEl.appendChild(line);
     if (autoScroll) transcriptEl.scrollTop = transcriptEl.scrollHeight;
+  }
+
+  function renderCurrentLine() {
+    currentLine.replaceChildren();
+    currentLine.className = 'current-line';
+    // 隐藏文本 hides all transcript text, including the current bubble.
+    if (!currentTurn || transcriptEl.hidden) {
+      currentLine.hidden = true;
+      return;
+    }
+    currentLine.className = 'current-line ' + currentTurn.role;
+    const who = document.createElement('span');
+    who.className = 'who-chip';
+    who.textContent = currentTurn.role === 'child' ? '孩子' : 'CC';
+    const body = document.createElement('span');
+    body.className = 'current-text';
+    body.textContent = currentTurn.text;
+    currentLine.append(who, body);
+    currentLine.hidden = false;
   }
 
   function handleParentMessage(msg) {
@@ -224,6 +293,7 @@
     transcriptArea.classList.toggle('collapsed', !show);
     toggleTranscript.textContent = show ? '隐藏文本' : '显示文本';
     toggleTranscript.setAttribute('aria-pressed', show ? 'true' : 'false');
+    renderCurrentLine();
     if (show) {
       autoScroll = true;
       transcriptEl.scrollTop = transcriptEl.scrollHeight;

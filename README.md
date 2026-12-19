@@ -185,8 +185,10 @@ AGENT_PROFILE=ccmamaenglish.profiles.echo:EchoProfile
 
 最小客户端，无 npm / 无构建：
 
-- `web/h5/index.html`：单文件页面。只有一个开始/暂停按钮和一张静止 SVG 画面；DOM 中没有任何
-  对话、字幕或转写文字。启动时的状态只用按钮图标与 `aria-label` 表达，错误只写 console。
+- `web/h5/index.html`：单文件页面，暖色卡通风格：静止的暖色天空画面、CC 头像和一个大号
+  开始/暂停按钮；DOM 中没有任何对话、字幕或转写文字（最新的「孩子 / CC」一句显示成对话气泡，
+  完整记录在下方气泡列表里，均由数据通道消息经 `textContent` 写入）。启动时的状态只用按钮
+  图标与 `aria-label` 表达，错误只写 console。页面保持静止（无动画 / `requestAnimationFrame`）。
   唯一的第三方依赖是固定版本的 `livekit-client@2.24.1` UMD（jsDelivr，带 SRI）。
 - `tools/h5_demo.py`：Python 标准库 HTTP 服务，同源提供页面和 `/token`。它不属于安装包，也不在
   网关的依赖倒置扫描范围内。
