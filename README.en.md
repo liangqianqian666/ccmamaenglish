@@ -47,4 +47,15 @@ See the Chinese [README](README.md) for the full setup, demo runbook, and H5 cli
 
 ## License
 
-Apache License 2.0. See [LICENSE](LICENSE).
+Code, documentation and tests are licensed under the
+[PolyForm Noncommercial License 1.0.0](LICENSE) from the license-change
+commit onward: noncommercial use is permitted, commercial use requires a
+separate written license from the author. This is a source-available
+license, not an OSI-approved open source license.
+
+Versions released before the change (tags `v0.1.0`–`v0.3.0`) remain
+available under the Apache License 2.0.
+
+CCmama brand assets (name, wordmark/logo, character illustrations, and
+the images under `web/h5/assets/`) are all rights reserved and are not
+covered by either license. See [NOTICE](NOTICE) and `docs/BRAND.md`.

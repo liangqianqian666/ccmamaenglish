@@ -318,5 +318,6 @@ samples/               # 本地生成，不进版本库
 
 ## 许可证
 
-- 代码、文档与测试：[Apache License 2.0](LICENSE)。
-- CCmama 品牌资产（CCmama 名称、wordmark / logo、角色形象，以及 `web/h5/assets/` 下的图片）：**保留所有权利**，不随 Apache-2.0 授权；未经作者书面许可，不得商用、二次分发、修改或用于其他产品 / 服务。详见 [NOTICE](NOTICE) 与 `docs/BRAND.md`。
+- 代码、文档与测试：自本次许可证变更提交起采用 [PolyForm Noncommercial License 1.0.0](LICENSE) 授权——允许个人、学习、研究、公益等**非商业**用途；**任何商业用途**（含商业产品、付费/带广告服务、企业内部商业运营等）须先获得作者书面许可。该许可证属于源代码可用（source-available），不是 OSI 认可的开源许可证。
+- 已发布的历史版本（tag `v0.1.0`–`v0.3.0`）仍沿用当时的 Apache License 2.0 授权，无法撤回。
+- CCmama 品牌资产（CCmama 名称、wordmark / logo、角色形象，以及 `web/h5/assets/` 下的图片）：**保留所有权利**，不随上述许可证授权；未经作者书面许可，不得商用、二次分发、修改或用于其他产品 / 服务。详见 [NOTICE](NOTICE) 与 `docs/BRAND.md`。
