@@ -75,4 +75,5 @@ def patch_aliyun_tts() -> None:
     """Install the spacing-preserving sentencizer on the Aliyun TTS plugin."""
     from livekit.plugins.aliyun import tts as aliyun_tts
 
-    aliyun_tts.TextStreamSentencizer = SpacingPreservingSentencizer
+    # Duck-typed replacement: the plugin only calls push() / flush().
+    aliyun_tts.TextStreamSentencizer = SpacingPreservingSentencizer  # type: ignore[misc, assignment]
