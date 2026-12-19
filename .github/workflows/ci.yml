@@ -20,7 +20,7 @@ jobs:
       - uses: actions/checkout@v7
       - name: Guard local-only files
         run: |
-          if git ls-files | grep -qE '^(brand/|\.env$)'; then
+          if git ls-files | grep -qE '^(brand(/|$)|\.env$)'; then
             echo "local-only files are tracked (brand/ or .env); see docs/BRAND.md"
             exit 1
           fi

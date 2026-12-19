@@ -34,7 +34,7 @@ from ccmamaenglish.gateway.telemetry import (
     StartupChainCollector,
 )
 from ccmamaenglish.profiles.child_english import ChildEnglishProfile
-from tests.support.fakes import FakeEngine, RecordingLogger
+from tests.support.fakes import FakeEngine, FixedClock, RecordingLogger
 
 
 # --- wire protocol ---------------------------------------------------------
@@ -393,18 +393,6 @@ def test_negative_stop_delta_clamps_to_zero() -> None:
 # --- gateway startup tracker ----------------------------------------------
 
 
-class SequenceClock:
-    """A perf-counter-style clock returning queued values, repeating the last."""
-
-    def __init__(self, *values: float) -> None:
-        self._values = list(values)
-
-    def __call__(self) -> float:
-        if len(self._values) > 1:
-            return self._values.pop(0)
-        return self._values[0]
-
-
 def _collector_with_client_span() -> tuple[
     StartupChainCollector, RecordingLogger
 ]:
@@ -418,7 +406,7 @@ def _collector_with_client_span() -> tuple[
 
 def test_startup_tracker_waits_for_the_greeting_first_frame() -> None:
     collector, recorder = _collector_with_client_span()
-    clock = SequenceClock(0.0, 1.0, 1.0, 1.3)
+    clock = FixedClock(0.0, 1.0, 1.0, 1.3)
     tracker = GatewayStartupTracker(
         collector, greeting_expected=True, clock=clock
     )
@@ -449,7 +437,7 @@ def test_startup_tracker_waits_for_the_greeting_first_frame() -> None:
 
 def test_startup_tracker_completes_without_a_greeting() -> None:
     collector, recorder = _collector_with_client_span()
-    clock = SequenceClock(0.0, 0.5)
+    clock = FixedClock(0.0, 0.5)
     tracker = GatewayStartupTracker(
         collector, greeting_expected=False, clock=clock
     )
@@ -467,14 +455,12 @@ def test_startup_tracker_completes_without_a_greeting() -> None:
     assert chains[0]["complete"] is True
 
 
-def test_startup_tracker_leaves_the_chain_incomplete_if_greeting_never_starts() -> (
-    None
-):
+def test_startup_tracker_leaves_the_chain_incomplete_if_greeting_never_starts() -> None:
     collector, recorder = _collector_with_client_span()
     tracker = GatewayStartupTracker(
         collector,
         greeting_expected=True,
-        clock=SequenceClock(0.0, 1.0, 1.0),
+        clock=FixedClock(0.0, 1.0, 1.0),
     )
 
     tracker.on_session_ready()

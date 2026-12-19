@@ -24,5 +24,6 @@ samples/
 .scratch/
 
 # CCmama brand source sheets (large, watermarked): kept local only.
+# Also matches the worktree symlink (`brand` without a trailing slash).
 # Only page-ready derivatives under web/h5/assets/ are tracked. See docs/BRAND.md.
-brand/
+/brand

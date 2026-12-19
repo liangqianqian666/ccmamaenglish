@@ -18,20 +18,9 @@ from ccmamaenglish.profiles.base import (
 )
 from ccmamaenglish.profiles.child_english import ChildEnglishProfile
 from ccmamaenglish.profiles.stub import StubProfile
+from tests.support.fakes import FixedClock
 
 SESSION_START = 1_700_000_000.0
-
-
-class FixedClock:
-    """A clock that returns queued times, repeating the last one."""
-
-    def __init__(self, *times: float) -> None:
-        self._times = list(times)
-
-    def __call__(self) -> float:
-        if len(self._times) > 1:
-            return self._times.pop(0)
-        return self._times[0]
 
 
 def _profile(level: int = 2) -> ChildEnglishProfile:

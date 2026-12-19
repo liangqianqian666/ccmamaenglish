@@ -764,8 +764,8 @@ class GatewayAgent(Agent):
         """Default ending: close the session, then end the LiveKit job.
 
         ``AgentSession.shutdown`` alone leaves the job/room alive, so the job
-        context must be shut down too (see ``ARCHITECTURE.md`` and the
-        installed LiveKit API notes).
+        context must be shut down too (see ``ARCHITECTURE.md`` and
+        ``docs/livekit-notes.md``).
         """
         self.session.shutdown(drain=True)
         ctx = get_job_context(required=False)

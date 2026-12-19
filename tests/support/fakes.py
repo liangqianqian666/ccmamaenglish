@@ -37,3 +37,15 @@ class RecordingLogger:
 
     def with_key(self, key: str) -> list[dict[str, Any]]:
         return [extra[key] for _, extra in self.records if key in extra]
+
+
+class FixedClock:
+    """A clock that returns queued times, repeating the last one."""
+
+    def __init__(self, *times: float) -> None:
+        self._times = list(times)
+
+    def __call__(self) -> float:
+        if len(self._times) > 1:
+            return self._times.pop(0)
+        return self._times[0]

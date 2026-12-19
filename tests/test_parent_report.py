@@ -21,6 +21,7 @@ from ccmamaenglish.profiles.base import (
 from ccmamaenglish.profiles.child_english import ChildEnglishProfile
 from ccmamaenglish.profiles.child_english.report import persist_parent_report
 from ccmamaenglish.profiles.stub import StubProfile
+from tests.support.fakes import FixedClock
 
 _ENV_VARS = (
     "CC_CHILD_AGE",
@@ -43,18 +44,6 @@ SESSION_END = 1_700_000_300.0
 def _clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
     for name in _ENV_VARS:
         monkeypatch.delenv(name, raising=False)
-
-
-class FixedClock:
-    """A clock that returns queued times, repeating the last one."""
-
-    def __init__(self, *times: float) -> None:
-        self._times = list(times)
-
-    def __call__(self) -> float:
-        if len(self._times) > 1:
-            return self._times.pop(0)
-        return self._times[0]
 
 
 def _speak(

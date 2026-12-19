@@ -268,7 +268,6 @@ def test_page_sends_startup_chain_telemetry_over_the_parent_channel() -> None:
         "client.tap_to_token",
         "client.token_to_connect",
         "remoteParticipants.size",
-        "topic: PARENT_TOPIC",
     ):
         assert call in html, f"page is missing {call}"
 

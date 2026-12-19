@@ -1,0 +1,37 @@
+# LiveKit Agents 1.8.x 生命周期与事件注意点
+
+版本基线：`livekit-agents==1.8.12` / `livekit-plugins-aliyun==1.8.10`（`pyproject.toml` 锁定）。
+升级这些依赖前先复核下面几条，网关事件桥与启动链路埋点（ADR-0008）依赖它们。
+
+## `AgentSession.start()` 不等待 `on_enter`
+
+`AgentSession.start(room=..., agent=...)` 只是创建 activity 任务并返回；内部
+`_update_activity_task` 调用 `_update_activity(..., wait_on_enter=False)`。
+`agent.on_enter()`（含开场问候 `session.say`）在后台异步执行。
+
+因此 `await session.start(...)` 返回时问候**可能还没开始**；需要"问候首帧"的埋点必须监听
+`agent_state_changed`，不能把 `start` 返回当作启动完成。
+
+## `session.say()` 的 await 等播完
+
+`SpeechHandle.__await__` 走 `wait_for_playout()`，所以 `await session.say(...)` 会等到
+整句播放结束，而不是首帧。`GatewayAgent._session_say` 因此会阻塞 `on_enter` 直到问候说完。
+
+## 事件时序
+
+| 事件 | 时机 / 含义 |
+|---|---|
+| `user_state_changed` (`new_state="speaking"`) | VAD 检测到孩子说话起始（`created_at` 为说话开始时间）。打断只是候选，尚未提交。 |
+| `agent_state_changed` (`new_state="speaking"`) | agent 首帧音频播放（`_AudioOutput.first_frame_fut` 完成回调）。可用作问候/回复的"首帧"时刻。 |
+| `agent_state_changed` (`old_state="speaking"` → 非 speaking) | 打断/暂停时 agent 停止说话；barge-in 响应时间到此为止。 |
+| `on_user_turn_completed` | 该轮真正提交，此时才上报 `profile.on_barge_in()`。 |
+| `agent_false_interruption` (`resumed=True`) | 暂停的回复在 `false_interruption_timeout` 后恢复播放：噪声/假打断，计数作 False Interruption；`resumed=False` 不计数。 |
+| `speech_created` | `session.say()` / `generate_reply` 生成 SpeechHandle 时触发，早于首帧。 |
+
+其它：
+
+- `session.on(event, callback)` 同一事件可注册多个回调（内部按回调字典存）。
+- `interruption.mode="vad"` 且启用 pause 时，VAD 打断先把 agent 状态切到 `"listening"` 并暂停输出；
+  仅当轮次提交才真正打断，否则超时恢复（`resumed=True`）。
+- `GatewayAgent.on_enter` 中 `await _say_proactive(...)` 在 `_publish_level` 之前，所以 `level`
+  数据通道消息在问候播完后才发出。

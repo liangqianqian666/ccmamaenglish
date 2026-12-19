@@ -13,7 +13,7 @@ Accepted（2026-12-19）
 - **回答速度**已有逐轮采集：`gateway/metrics.py` 的 `TurnLatencyCollector` 从 LiveKit `ChatMessage.metrics` 取 `e2e_latency`（TTFT）、`llm_node_ttft`、ASR/TTS 分项，滚动 20 轮打分布，并喂 `avg_response_latency_ms` 进家长报告。但只写 `logger.info`，**无落库 / 聚合 / 告警**。
 - **启动链路是盲区**：问候语是 `on_enter` 里 `add_to_chat_ctx=False` 的主动语音（`_say_proactive` → `session.say`），不走 `ChatMessage.metrics`，所以现有采集器测不到启动。`web/h5/index.html` 客户端没有任何时间标记。
 - **客户端启动段采不到**：`页面加载 → 点开始 → fetch('/token') → WebRTC 建连` 发生在连上房间**之前**、且都在浏览器里，网关日志没有这些事件。这些时间戳在连上房间前没有通道能出去（唯一出路是 `sendBeacon` POST 一个新端点）。
-- **打断**只有 `TurnLatency.interrupted` 布尔 + `AgentFalseInterruptionEvent`（假打断恢复），没有可量化的「自然」指标。
+- **打断**只有 `TurnLatency.interrupted` 布尔 + `AgentFalseInterruptionEvent`（False Interruption 恢复），没有可量化的「自然」指标。
 - 已有可复用的 seam：`cc-parent` 数据通道（客户端 → 网关）与 `parse_parent_command`；`UsageReporter`（会话结束云上报，默认 Noop）；`SessionIdentity.session_id` 贯穿三段。
 
 ## Decision
