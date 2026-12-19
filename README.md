@@ -318,4 +318,5 @@ samples/               # 本地生成，不进版本库
 
 ## 许可证
 
-本项目采用 [Apache License 2.0](LICENSE) 授权。
+- 代码、文档与测试：[Apache License 2.0](LICENSE)。
+- CCmama 品牌资产（CCmama 名称、wordmark / logo、角色形象，以及 `web/h5/assets/` 下的图片）：**保留所有权利**，不随 Apache-2.0 授权；未经作者书面许可，不得商用、二次分发、修改或用于其他产品 / 服务。详见 [NOTICE](NOTICE) 与 `docs/BRAND.md`。

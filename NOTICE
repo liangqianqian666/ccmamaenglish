@@ -1,2 +1,22 @@
 CCmamaEnglish
 Copyright 2026 Sisi
+
+Apache License 2.0
+-----------------
+The source code, documentation and tests in this repository are licensed
+under the Apache License, Version 2.0 (see LICENSE).
+
+Brand assets — all rights reserved
+----------------------------------
+The CCmama name, the CCmama wordmark and logo, and the CCmama character
+illustrations (including web/h5/assets/ccmama-emblem.png and
+web/h5/assets/ccmama-wordmark.png, and the source sheets listed in
+docs/BRAND.md) are brand assets of the project author, Copyright 2026
+Sisi. All rights reserved.
+
+They are NOT part of the Apache-2.0 licensed work. You may view them and
+keep them in unmodified copies of this repository for personal,
+non-commercial study and evaluation. Commercial use, redistribution,
+modification, or use in any other product, service, or branded offering
+requires prior written permission from the author. "CCmama" is a project
+name and mark of the author.
