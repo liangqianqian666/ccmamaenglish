@@ -42,7 +42,7 @@ AGENT_PROFILE=ccmamaenglish.profiles.child_english:ChildEnglishProfile \
 启动成功应看到：
 
 ```text
-gateway session started: profile=ChildEnglishProfile level=2 voice=longyuan_v3
+gateway session started: profile=ChildEnglishProfile level=2 voice=longxing_v3
 ```
 
 **终端 B：H5 孩子屏 + 同源 token（票 12）：**
@@ -144,7 +144,7 @@ AGENT_PROFILE=ccmamaenglish.profiles.echo:EchoProfile \
 成功应看到：
 
 ```text
-gateway session started: profile=EchoProfile level=1 voice=longyuan_v3
+gateway session started: profile=EchoProfile level=1 voice=longxing_v3
 ```
 
 `EchoProfile` 是一个极简业务插件：固定问候、固定短回复 `Echo! I heard you.`、

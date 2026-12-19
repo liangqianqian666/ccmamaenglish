@@ -242,6 +242,56 @@ def test_voice_comes_from_voice_config_with_the_level_speed(
     )
 
 
+def test_child_profile_voice_is_used_when_selected(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from ccmamaenglish.profiles.base import ChildProfileInfo
+
+    _clear_level_env(monkeypatch)
+    profile = ChildEnglishProfile(
+        child_profile=ChildProfileInfo(
+            profile_id="child-1", name="Mia", age=5, voice_id="longshanshan_v3"
+        )
+    )
+
+    instruction = profile.on_session_start()
+
+    assert instruction.voice.voice_id == "longshanshan_v3"
+    assert instruction.voice.speed == DEFAULT_VOICE_CONFIG.speed_by_level[
+        instruction.level
+    ]
+
+
+def test_injected_voice_config_wins_over_the_child_profile_voice(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from ccmamaenglish.profiles.base import ChildProfileInfo
+    from ccmamaenglish.profiles.child_english.voice_config import VoiceConfig
+
+    _clear_level_env(monkeypatch)
+    profile = ChildEnglishProfile(
+        child_profile=ChildProfileInfo(
+            voice_id="longshanshan_v3"
+        ),
+        voice_config=VoiceConfig(voice_id="custom-voice"),
+    )
+
+    assert profile.on_session_start().voice.voice_id == "custom-voice"
+
+
+def test_unknown_child_profile_voice_falls_back_to_the_default(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from ccmamaenglish.profiles.base import ChildProfileInfo
+
+    _clear_level_env(monkeypatch)
+    profile = ChildEnglishProfile(
+        child_profile=ChildProfileInfo(voice_id="not-a-voice")
+    )
+
+    assert profile.on_session_start().voice.voice_id == DEFAULT_VOICE_ID
+
+
 def test_voice_config_is_injectable(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

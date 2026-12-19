@@ -105,7 +105,7 @@
 
 > ADR 里的 0.6–1.0x 是"目标倍率"。CosyVoice 的 `rate` 本身就是倍率（float，默认 `1.0`，范围 `[0.5, 2.0]`），所以目标倍率可直接作为参数值，无需换算系数。API 下限 `0.5` 低于 L1 目标，设计可达。
 >
-> **选定音色（2026-11-16，暂定，待 Sisi 亲耳确认）：** `longyuan_v3`（龙媛，温暖治愈女，35–40 岁，`cosyvoice-v3-flash`，华北2 北京，中文+英文）。理由：官方"温暖治愈"气质与 35–40 年龄带最接近"CC 妈妈"的成年女性设定；三条候选的中英混读试听 WAV 与选定音色的 L1/L5 变速 WAV 已生成在 repo 外的 `ccmamaenglish-notes/voice_auditions/`。人工选定前先以此作为默认，`DEFAULT_VOICE_ID` 是唯一代码来源。
+> **音色定稿（2026-12-19，Sisi 试听选定，ADR-0007）：** 家长可在 Child Profile 自选 6 个 `cosyvoice-v3-flash` 音色——成年女声 `longyingtao_v3`（龙应桃）/ `longxing_v3`（龙星，**默认**）/ `longwanjun_v3`（龙婉君），童声 `longjielidou_v3`（龙杰力豆）/ `longhuhu_v3`（龙呼呼）/ `longshanshan_v3`（龙闪闪）。同模型按字符计费，多音色不增加成本。试听 WAV 在 repo 外的 `ccmamaenglish-notes/voice_auditions/`。`DEFAULT_VOICE_ID` 是唯一默认来源，目录在 `voice_config.py`。
 
 ### B2. 音色选定标准
 
@@ -119,10 +119,10 @@
   - 结论：WebSocket / HTTP / Python SDK 均为 `rate` float **倍率**，默认 `1.0`，范围 `[0.5, 2.0]`；插件 `speech_rate` 是死字段，不发送。
 - [x] `[决策]` 建立 Level→speed 映射：把 B1 的 0.6–1.0x 换算成实际参数值，回填 B1 表。
   - 结论：`0.65 / 0.75 / 0.8 / 0.9 / 1.0`，直接作为 `rate`；与约束卡速度一致。
-- [ ] `[查证]` 枚举 CosyVoice 预置音色，按 B2 标准试听，筛出 3 个候选。
-  - 部分完成（2026-11-16）：票 05 的 desk research 只产出 **docs-only shortlist**：从 `cosyvoice-v3-flash` 的"中文（普通话）+ 英文"成年女声中按官方气质标签列出 `longyingling_v3` / `longyuan_v3` / `longwan_v3`（温和共情 / 温暖治愈 / 细腻柔声）。**Sisi 尚未亲耳试听/审核**，因此本项不勾选；代码暂以 `longyuan_v3` 作为默认占位。
-- [ ] `[查证]` 用一段**中英混读测试句**（如 "Red apple! 红色的苹果。"）对比候选音色，选定 `voice_id`。
-  - **[人工]** 三条候选的测试句 WAV 已真实合成到 `ccmamaenglish-notes/voice_auditions/`；代码暂定 `longyuan_v3`，最终由 Sisi 亲耳选定。
+- [x] `[查证]` 枚举 CosyVoice 预置音色，按 B2 标准试听，筛出 3 个候选。
+  - 完成（2026-12-19）：从 `cosyvoice-v3-flash` 官方列表筛出 11 个中文+英文音色试听，Sisi 选定 3 个成年女声 + 3 个童声（见 B1 定稿）。
+- [x] `[查证]` 用一段**中英混读测试句**对比候选音色，选定 `voice_id`。
+  - **[人工]** 已由 Sisi 亲耳选定：默认 `longxing_v3`（龙星）；童声默认 `longshanshan_v3`（龙闪闪）。试听 WAV 在 `ccmamaenglish-notes/voice_auditions/round2/` 与 `round3/`。
 - [x] `[实现]` 把 `voice_id` + 语速映射表写入 `ChildEnglishProfile` 配置。
   - 落在 `profiles/child_english/voice_config.py`：`DEFAULT_VOICE_ID` + `CALIBRATED_SPEED_BY_LEVEL`。
 - [ ] `[实现]` 用测试句逐级听测 L1–L5 语速，微调映射。

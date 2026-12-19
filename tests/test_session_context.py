@@ -31,6 +31,7 @@ def _metadata(**overrides: object) -> str:
             "name": "Mia",
             "age": 3,
             "interests": ["恐龙", "画画"],
+            "voice_id": "longshanshan_v3",
         },
         "limits": {
             "session_cap_seconds": 1800,
@@ -52,6 +53,7 @@ def test_metadata_parses_the_child_context_and_limits() -> None:
         name="Mia",
         age=3,
         interests=("恐龙", "画画"),
+        voice_id="longshanshan_v3",
     )
     assert context.limits == SessionLimits(
         session_cap_seconds=1800.0,
@@ -85,6 +87,7 @@ def test_invalid_fields_degrade_individually_without_raising() -> None:
                 "name": 42,
                 "age": "5",
                 "interests": ["画画", 3, "", " 恐龙 "],
+                "voice_id": 42,
             },
             "limits": {
                 "session_cap_seconds": -5,
@@ -101,6 +104,7 @@ def test_invalid_fields_degrade_individually_without_raising() -> None:
     assert context.child.name == ""
     assert context.child.age is None
     assert context.child.interests == ("画画", "恐龙")
+    assert context.child.voice_id == ""
     assert context.limits == SessionLimits()
 
 
@@ -157,6 +161,30 @@ def test_loader_ignores_child_context_for_profiles_without_the_hook() -> None:
     profile = load_profile("ccmamaenglish.profiles.stub:StubProfile", child=child)
 
     assert isinstance(profile, StubProfile)
+
+
+def test_gateway_uses_the_session_voice_selected_by_the_parent() -> None:
+    context = SessionContext.from_metadata(_metadata())
+    profile = load_profile(child=context.child)
+
+    agent = GatewayAgent(
+        profile=profile,
+        instruction=profile.on_session_start(),
+        engine_cache=TtsEngineCache(lambda voice: FakeEngine(voice)),
+        agent_is_speaking=lambda: False,
+    )
+
+    assert agent.tts.voice.voice_id == "longshanshan_v3"
+
+
+def test_gateway_falls_back_to_the_default_for_an_unknown_voice() -> None:
+    raw = json.dumps(
+        {"child": {"name": "Mia", "age": 5, "voice_id": "not-a-voice"}}
+    )
+    context = SessionContext.from_metadata(raw)
+    profile = load_profile(child=context.child)
+
+    assert profile.on_session_start().voice.voice_id == "longxing_v3"
 
 
 def test_unsupported_child_age_from_context_falls_back_instead_of_crashing(

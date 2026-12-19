@@ -44,6 +44,12 @@ _Avoid_: phase, mode（mode 专指 immersion / scaffolding）, bridge, lesson
 网关对待老师回复的方式：原样说出、记录其 Level 适配度，或仅在离线实验中改写。
 _Avoid_: 线上约束执行
 
+## Voice
+
+**Voice**：
+Child Profile 选定的 CosyVoice 系统音色（成年女声或童声），决定孩子听到的声音；家长可在档案中更改，默认龙星。Voice 不影响 Level 与语速映射。
+_Avoid_: 声线, 角色声音, 音频模型
+
 ## Parent Supervision
 
 **Parent Panel**：
@@ -57,7 +63,7 @@ _Avoid_: 家长控制台, 家长后台, 家长模式
 _Avoid_: 用户, admin, 幼儿园账号
 
 **Child Profile**：
-隶属于某个 Parent Account 的孩子信息（名字、年龄、兴趣）；对话、Level 和用量都以孩子档案为单位。
+隶属于某个 Parent Account 的孩子信息（名字、年龄、兴趣、Voice）；对话、Level 和用量都以孩子档案为单位。
 _Avoid_: 孩子账号, 学生
 
 **Entitlement**：

@@ -20,12 +20,13 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 LIVEKIT_VARS = ("LIVEKIT_URL", "LIVEKIT_API_KEY", "LIVEKIT_API_SECRET")
 DASHSCOPE_VARS = ("DASHSCOPE_API_KEY",)
 
-#: Neutral home for CC Mama's default TTS voice.
+#: Neutral home for CC Mama's default TTS voice (龙星 longxing_v3).
 #:
-#: The profile owns the per-level speed map; this constant is the single voice
-#: identity used by the profile default, ``EchoProfile`` and ``verify tts``.
-#: ``TTS_VOICE`` overrides it without importing a concrete profile module.
-DEFAULT_TTS_VOICE_ID = "longyuan_v3"
+#: The profile owns the selectable voice catalog and the per-level speed map;
+#: this constant is the single default voice identity used by the profile,
+#: ``EchoProfile`` and ``verify tts``. ``TTS_VOICE`` overrides it without
+#: importing a concrete profile module.
+DEFAULT_TTS_VOICE_ID = "longxing_v3"
 TTS_VOICE_ENV = "TTS_VOICE"
 
 

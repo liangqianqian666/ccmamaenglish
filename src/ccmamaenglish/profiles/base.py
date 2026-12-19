@@ -91,6 +91,8 @@ class ChildProfileInfo:
     name: str = ""
     age: int | None = None
     interests: tuple[str, ...] = ()
+    #: Parent-selected voice id (empty = no choice; profile uses its default).
+    voice_id: str = ""
 
 
 @dataclass(frozen=True)

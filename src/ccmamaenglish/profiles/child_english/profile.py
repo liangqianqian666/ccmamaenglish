@@ -69,7 +69,7 @@ from .signal_classifier import (
     TurnSignal,
 )
 from .topic_engine import ActivityPool, TopicEngine
-from .voice_config import VoiceConfig
+from .voice_config import VoiceConfig, resolve_voice_id
 
 logger = logging.getLogger(__name__)
 
@@ -254,9 +254,15 @@ class ChildEnglishProfile:
         self._signals = SignalClassifier(
             config=signal_config, initial_level=initial_level
         )
-        # ``VoiceConfig()`` reads ``TTS_VOICE`` at construction time; an
-        # injected config still wins.
-        self._voice_config = voice_config or VoiceConfig()
+        # An injected config still wins. Otherwise the parent-selected voice
+        # from the session context chooses the identity; empty/unknown values
+        # fall back to ``TTS_VOICE`` / the default.
+        selected_voice = (
+            child_profile.voice_id if child_profile is not None else ""
+        )
+        self._voice_config = voice_config or VoiceConfig(
+            voice_id=resolve_voice_id(selected_voice)
+        )
         self._lifecycle = lifecycle_config or SessionLifecycleConfig.from_env()
         self._clock = clock or time.time
         self._mode = mode

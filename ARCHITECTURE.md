@@ -96,7 +96,7 @@ Silero VAD 断句 → ASR(Paraformer) → LLM(Qwen) → 校验/重写 → TTS(Co
 - **框架**：LiveKit Agents（WebRTC 建连、轮次判定、Barge-in、TTFT 指标开箱即用）。
 - **供应商**：阿里云全家桶 —— Paraformer(ASR) + Qwen(LLM) + CosyVoice(TTS)，单一账单、一个插件。
 - **Barge-in**：全双工 + 保守打断（VAD + 极短 ASR 确认，避免幼儿环境的误触发）。
-- **音色**：单一温和女声，音色 ID + 语速映射表进 Profile 配置。
+- **音色**：`cosyvoice-v3-flash` 6 个系统音色（3 成年女声 + 3 童声），家长按 Child Profile 选择，默认龙星 `longxing_v3`；音色目录与语速映射表进 Profile 配置（ADR-0007）。
 
 ### 3.3 Seam：底座 B ↔ Agent_Profile（核心卖点）
 
@@ -157,7 +157,7 @@ Profile → 网关（指令）：
    - `turns[]`（MVP 全量存）：`seq`、`child_text`、`child_signal`（`fluent` / `partial_success` / `help` / `stuck` / `silence`，分类器 `pending` 映射为 `silence`）、`ai_text`、`ai_mode`（`immersion` / `scaffolding`）、`ai_level`（1–5）、`is_stuck_highlight`。`ai_text` **只配对 `on_turn_end` 之后的第一条 assistant 回复**；问候/支架/重抛/告别等主动语音与额外 assistant 消息不追加到孩子轮次。
    - 词汇口径：孩子转写按正则 `[A-Za-z]+` 提取、小写去重得 `vocab_unique`；与最终 Level 词汇池交集得 `vocab_target_hit`。
    - 状态：`ChildEnglishProfile.dump_state()` / `load_state()` 可 JSON 往返并继续同一会话；报告在 `on_session_end` 后由 `build_parent_report()` 一次生成。网关仅在 `CC_REPORT_PATH` 或 `CC_REPORT_DIR` 配置时落盘，默认仅日志、不写入仓库。
-2. CosyVoice 具体音色 ID + 语速映射表。**暂定**：默认音色 `longyuan_v3` 定义在 `src/ccmamaenglish/config.py:DEFAULT_TTS_VOICE_ID`（`TTS_VOICE` 可覆盖，`voice_config.py` 消费）；L1–L5 速度映射在 `voice_config.py`。Sisi 的人工试听/审核仍未完成，属人工验收项。
+2. CosyVoice 具体音色 ID + 语速映射表。**已定（ADR-0007，2026-12-19）**：默认音色龙星 `longxing_v3` 定义在 `src/ccmamaenglish/config.py:DEFAULT_TTS_VOICE_ID`（`TTS_VOICE` 可覆盖）；6 个可选音色目录与 L1–L5 速度映射在 `voice_config.py`，家长在云端 Child Profile 选择，经 room metadata 的 `child.voice_id` 传入；未知/空值回退默认。Sisi 已完成试听定稿。
 3. **已定（票 07）——自纠重写阈值 / 提示词：**
    - **四维校验**：① 句型——句子须完整匹配约束卡的某个槽位模式（`[n]` 等槽位匹配 1–3 个词，`...` 为开放尾）；② 词汇池——内容词须命中该级词汇池，允许简单复数 / 过去式 / `-ing` 变形；冠词、代词、be/do 等功能词及句型骨架词放行；③ 机械重复——相邻同词直接判越界（如 `I went to yesterday yesterday.`：槽位虽填了池内词，但听起来像口吃）；④ 句长——**软边界**：`max_sentence_length + 2` 词才判越界，不做逐句数字截断（避免电报腔）。
    - **线上不重写（off）**：`ChildEnglishProfile` 的 warm-up 与 conversation 都使用 `guard_mode=off`——回复原样进入 TTS，只做整句去重。真机验证表明强行重写会把 LLM 生成的温暖回复替换成固定句型，造成"背书 + 循环提问"；语言难度改由 prompt 的 Level Ceiling 引导。
@@ -185,7 +185,7 @@ Profile → 网关（指令）：
 | 11 | 会话结束 | 长静默自动收尾 |
 | 12 | Barge-in | 全双工 + 保守打断 |
 | 13 | 数据存储 | 转写+指标，不存音频 |
-| 14 | 音色 | 单一温和女声 |
+| 14 | 音色 | 家长自选 6 个音色（3 成年女声 + 3 童声），默认龙星 |
 | 15 | 框架 | LiveKit Agents |
 | 16 | 供应商 | 阿里云全家桶 |
 | 17 | Seam | 进程内插件 + 依赖反转 |

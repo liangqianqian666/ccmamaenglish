@@ -5,7 +5,8 @@ The cloud token service writes one JSON document into the room metadata::
     {
       "session_id": "…",
       "account_id": "…",
-      "child": {"profile_id": "…", "name": "…", "age": 5, "interests": […]},
+      "child": {"profile_id": "…", "name": "…", "age": 5,
+                "interests": […], "voice_id": "longxing_v3"},
       "limits": {"session_cap_seconds": 1800, "daily_remaining_seconds": 7200}
     }
 
@@ -125,6 +126,7 @@ def _parse_child(raw: Any) -> ChildProfileInfo:
         name=name,
         age=age,
         interests=interests,
+        voice_id=_optional_str(raw.get("voice_id")) or "",
     )
 
 
