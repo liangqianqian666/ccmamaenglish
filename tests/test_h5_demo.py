@@ -257,6 +257,22 @@ def test_page_wires_the_parent_data_channel() -> None:
         assert call in html, f"page is missing {call}"
 
 
+def test_page_sends_startup_chain_telemetry_over_the_parent_channel() -> None:
+    html = page_html()
+
+    for call in (
+        "performance.now()",
+        "cc.telemetry",
+        "RoomEvent.ParticipantConnected",
+        "client.page_load",
+        "client.tap_to_token",
+        "client.token_to_connect",
+        "remoteParticipants.size",
+        "topic: PARENT_TOPIC",
+    ):
+        assert call in html, f"page is missing {call}"
+
+
 def test_missing_livekit_credentials_fail_loudly() -> None:
     with pytest.raises(MissingEnvError) as raised:
         h5_demo.H5Config.from_env({})

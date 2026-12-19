@@ -52,6 +52,9 @@ def test_evidence_report_has_the_parent_report_shape() -> None:
         "vocab_unique",
         "vocab_target_hit",
         "level_change_events",
+        "false_interruption_count",
+        "barge_in_count",
+        "avg_barge_in_response_ms",
     }
 
 

@@ -181,6 +181,23 @@ AGENT_PROFILE=ccmamaenglish.profiles.echo:EchoProfile
 端点判定（`end_of_turn_delay_ms`）、LLM（`llm_node_ttft`）还是 TTS
 （`tts_ttfb_ms`）拖慢了首包。
 
+### 启动链路与打断自然度埋点（ADR-0008）
+
+轻量结构化日志，不引入 OpenTelemetry / Prometheus（之后接日志采集器即可出仪表盘）：
+
+- **启动链路**：`web/h5/index.html` 用 `performance.now()` 打 `client.page_load` /
+  `client.tap_to_token` / `client.token_to_connect` 三段 span，缓存在内存里，连上房间且
+  网关进入房间后经 `cc-parent` 数据通道发 `{type:'cc.telemetry', spans:[...]}`。
+  网关自己的 span（`gateway.ctx_connect` / `gateway.wait_room_metadata` /
+  `gateway.load_profile` / `gateway.session_start` / `gateway.greeting_first_frame`）
+  逐条输出 `startup span`；收到客户端 telemetry 且问候首帧完成后，按 `session_id` 合并输出一条
+  `startup chain`（`extra={"startup_chain": {...}}`，每条 span 含 `name` / `duration_ms` /
+  `source`）。启动预算先量后定，不设拍脑袋阈值。
+- **打断自然度**：`agent_false_interruption.resumed=True` 计一次 False Interruption
+  （日志 `false interruption`）；真打断在 `on_barge_in` 提交时记录从孩子开口到 AI 停止说话的
+  响应时间（日志 `barge-in response`）。两项都进入家长报告 `metrics`：
+  `false_interruption_count`、`barge_in_count`、`avg_barge_in_response_ms`。
+
 ## H5 孩子端（静默屏 Demo）
 
 最小客户端，无 npm / 无构建：

@@ -79,6 +79,9 @@ class ReportInput:
     scaffold_count: int
     latency_samples: Sequence[float]
     vocab_pool: Sequence[str]
+    false_interruption_count: int = 0
+    barge_in_count: int = 0
+    barge_in_response_samples: Sequence[float] = ()
 
 
 def extract_english_words(transcripts: Sequence[str]) -> tuple[str, ...]:
@@ -114,6 +117,16 @@ def build_parent_report(payload: ReportInput) -> dict[str, object]:
     avg_latency = (
         int(round(sum(payload.latency_samples) / len(payload.latency_samples)))
         if payload.latency_samples
+        else 0
+    )
+    avg_barge_in_response = (
+        int(
+            round(
+                sum(payload.barge_in_response_samples)
+                / len(payload.barge_in_response_samples)
+            )
+        )
+        if payload.barge_in_response_samples
         else 0
     )
 
@@ -163,6 +176,9 @@ def build_parent_report(payload: ReportInput) -> dict[str, object]:
             "vocab_unique": len(words),
             "vocab_target_hit": sum(1 for word in words if word in pool),
             "level_change_events": events,
+            "false_interruption_count": payload.false_interruption_count,
+            "barge_in_count": payload.barge_in_count,
+            "avg_barge_in_response_ms": avg_barge_in_response,
         },
         "level_change_events": events,
         "turns": report_turns,

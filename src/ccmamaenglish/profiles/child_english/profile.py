@@ -297,6 +297,11 @@ class ChildEnglishProfile:
         self._awaiting_ai_text_for_seq: int | None = None
         self._turn_meta: dict[int, dict[str, object]] = {}
         self._latency_samples: list[float] = []
+        # Barge-in naturalness (ADR-0008): False Interruption count, real
+        # barge-in count and measured response times.
+        self._false_interruption_count = 0
+        self._barge_in_count = 0
+        self._barge_in_response_samples: list[float] = []
         # Set after the first away-threshold silence has re-prompted the child.
         # Any finalized child utterance clears it, so a re-engaged child can
         # never be sent the goodbye that follows an unanswered re-prompt.
@@ -398,6 +403,21 @@ class ChildEnglishProfile:
     def assistant_texts(self) -> tuple[str, ...]:
         """Every finalized assistant message, for debugging and tests."""
         return tuple(self._assistant_texts)
+
+    @property
+    def false_interruption_count(self) -> int:
+        """How many resumed False Interruptions the gateway reported."""
+        return self._false_interruption_count
+
+    @property
+    def barge_in_count(self) -> int:
+        """How many committed barge-ins the gateway reported."""
+        return self._barge_in_count
+
+    @property
+    def barge_in_response_samples(self) -> tuple[float, ...]:
+        """Measured barge-in response times in milliseconds."""
+        return tuple(self._barge_in_response_samples)
 
     def on_session_start(self) -> TurnInstruction:
         """Start the session with a proactive greeting that seeds an activity."""
@@ -509,11 +529,30 @@ class ChildEnglishProfile:
     def on_barge_in(self) -> None:
         """Observe a barge-in that the gateway confirmed with a committed turn.
 
-        This is informational for the demo log (a VAD onset or a resumed false
-        interruption never reaches the profile). It never changes the level or
-        the scaffolding ladder.
+        This is informational for the demo log and the parent report (a VAD
+        onset or a resumed false interruption never reaches the profile). It
+        never changes the level or the scaffolding ladder.
         """
-        logger.info("barge-in observed")
+        self._barge_in_count += 1
+        logger.info("barge-in observed: count=%d", self._barge_in_count)
+
+    def on_false_interruption(self) -> None:
+        """Record a resumed False Interruption from the gateway (ADR-0008)."""
+        self._false_interruption_count += 1
+        logger.info(
+            "false interruption observed: count=%d",
+            self._false_interruption_count,
+        )
+
+    def record_barge_in_response(self, latency_ms: float) -> None:
+        """Record one measured barge-in response time, in milliseconds."""
+        if isinstance(latency_ms, bool) or not isinstance(
+            latency_ms, (int, float)
+        ):
+            raise TypeError("latency_ms must be a number")
+        if latency_ms < 0:
+            raise ValueError("latency_ms must not be negative")
+        self._barge_in_response_samples.append(float(latency_ms))
 
     def on_turn_end(self) -> TurnInstruction:
         # An observed-silence ladder reset is deferred until the next real
@@ -618,6 +657,9 @@ class ChildEnglishProfile:
                 scaffold_count=self._ladder.scaffold_count,
                 latency_samples=self._latency_samples,
                 vocab_pool=self._book.card(self.level).vocabulary,
+                false_interruption_count=self._false_interruption_count,
+                barge_in_count=self._barge_in_count,
+                barge_in_response_samples=self._barge_in_response_samples,
             )
         )
 
@@ -643,6 +685,9 @@ class ChildEnglishProfile:
             ai_text_by_seq=self._ai_text_by_seq,
             turn_meta=self._turn_meta,
             latency_samples=self._latency_samples,
+            false_interruption_count=self._false_interruption_count,
+            barge_in_count=self._barge_in_count,
+            barge_in_response_samples=self._barge_in_response_samples,
         )
 
     @classmethod
@@ -688,6 +733,11 @@ class ChildEnglishProfile:
             seq: dict(meta) for seq, meta in snapshot.turn_meta.items()
         }
         profile._latency_samples = list(snapshot.latency_samples)
+        profile._false_interruption_count = snapshot.false_interruption_count
+        profile._barge_in_count = snapshot.barge_in_count
+        profile._barge_in_response_samples = list(
+            snapshot.barge_in_response_samples
+        )
         return profile
 
     def reprompt(self) -> TurnInstruction:

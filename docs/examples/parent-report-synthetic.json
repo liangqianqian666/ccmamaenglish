@@ -26,7 +26,10 @@
         "to": 3,
         "reason": "parent_adjust"
       }
-    ]
+    ],
+    "false_interruption_count": 0,
+    "barge_in_count": 0,
+    "avg_barge_in_response_ms": 0
   },
   "level_change_events": [
     {

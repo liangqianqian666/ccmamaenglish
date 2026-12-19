@@ -13,7 +13,11 @@ from typing import Any
 
 import pytest
 
-from ccmamaenglish.profiles.base import AgentProfile, Utterance
+from ccmamaenglish.profiles.base import (
+    AgentProfile,
+    InteractionQualityAware,
+    Utterance,
+)
 from ccmamaenglish.profiles.child_english import ChildEnglishProfile
 from ccmamaenglish.profiles.child_english.report import persist_parent_report
 from ccmamaenglish.profiles.stub import StubProfile
@@ -159,6 +163,9 @@ def test_parent_report_has_the_full_part_a_shape_and_metrics() -> None:
         "vocab_unique",
         "vocab_target_hit",
         "level_change_events",
+        "false_interruption_count",
+        "barge_in_count",
+        "avg_barge_in_response_ms",
     }
     assert metrics["total_turns"] == 5
     assert metrics["fluent_count"] == 3
@@ -393,6 +400,51 @@ def test_avg_latency_is_zero_when_no_samples_were_reported() -> None:
     profile.on_session_start()
 
     assert profile.build_parent_report()["metrics"]["avg_response_latency_ms"] == 0
+
+
+def test_barge_in_naturalness_metrics_default_to_zero() -> None:
+    profile = ChildEnglishProfile(clock=FixedClock(SESSION_START, SESSION_END))
+    profile.on_session_start()
+
+    metrics = profile.build_parent_report()["metrics"]
+    assert metrics["false_interruption_count"] == 0
+    assert metrics["barge_in_count"] == 0
+    assert metrics["avg_barge_in_response_ms"] == 0
+
+
+def test_barge_in_naturalness_metrics_are_reported_and_round_trip() -> None:
+    profile = ChildEnglishProfile(
+        initial_level_override=2,
+        clock=FixedClock(SESSION_START, SESSION_END),
+    )
+    profile.on_session_start()
+    assert isinstance(profile, InteractionQualityAware)
+
+    profile.on_barge_in()
+    profile.on_barge_in()
+    profile.record_barge_in_response(180.0)
+    profile.record_barge_in_response(220.0)
+    profile.on_false_interruption()
+    profile.on_false_interruption()
+    profile.on_false_interruption()
+
+    restored = ChildEnglishProfile.load_state(
+        json.loads(json.dumps(profile.dump_state())),
+        clock=FixedClock(SESSION_END),
+    )
+    metrics = restored.build_parent_report()["metrics"]
+    assert metrics["false_interruption_count"] == 3
+    assert metrics["barge_in_count"] == 2
+    assert metrics["avg_barge_in_response_ms"] == 200
+
+
+def test_invalid_barge_in_response_is_rejected() -> None:
+    profile = ChildEnglishProfile(clock=FixedClock(SESSION_START, SESSION_END))
+
+    with pytest.raises(ValueError):
+        profile.record_barge_in_response(-1.0)
+    with pytest.raises(TypeError):
+        profile.record_barge_in_response(True)  # type: ignore[arg-type]
 
 
 def test_persist_parent_report_is_log_only_without_configuration(

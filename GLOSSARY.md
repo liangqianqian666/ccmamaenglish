@@ -50,6 +50,20 @@ _Avoid_: 线上约束执行
 Child Profile 选定的 CosyVoice 系统音色（成年女声或童声），决定孩子听到的声音；家长可在档案中更改，默认龙星。Voice 不影响 Level 与语速映射。
 _Avoid_: 声线, 角色声音, 音频模型
 
+## Interaction Quality
+
+**Startup Chain**：
+从孩子页面加载完成，经点击开始、token 获取、WebRTC 建连，到问候首音被听见的整条链路；按 session 分段计时，用于定位启动卡在哪一段。
+_Avoid_: 冷启动（本项目「冷启动」专指活动池破冰）、启动耗时
+
+**Barge-in Naturalness**：
+打断在听感上是否自然；用 **False Interruption** 的次数、以及真打断时 AI 停得多快两个可测信号来观察。
+_Avoid_: 打断体验, 打断流畅度
+
+**False Interruption**：
+一个打断候选最终被判定为环境噪声、被恢复、从未成为真实轮次的情况。
+_Avoid_: 假打断
+
 ## Parent Supervision
 
 **Parent Panel**：

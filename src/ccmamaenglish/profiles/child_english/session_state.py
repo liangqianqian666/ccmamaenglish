@@ -59,6 +59,9 @@ class SessionSnapshot:
     ai_text_by_seq: Mapping[int, str]
     turn_meta: Mapping[int, Mapping[str, object]]
     latency_samples: tuple[float, ...]
+    false_interruption_count: int = 0
+    barge_in_count: int = 0
+    barge_in_response_samples: tuple[float, ...] = ()
 
 
 def dump_snapshot(
@@ -82,6 +85,9 @@ def dump_snapshot(
     ai_text_by_seq: Mapping[int, str],
     turn_meta: Mapping[int, Mapping[str, object]],
     latency_samples: list[float],
+    false_interruption_count: int = 0,
+    barge_in_count: int = 0,
+    barge_in_response_samples: list[float] | None = None,
 ) -> dict[str, object]:
     """Serialize the whole session into a JSON-serializable snapshot."""
     return {
@@ -126,6 +132,9 @@ def dump_snapshot(
             str(seq): dict(meta) for seq, meta in turn_meta.items()
         },
         "latency_samples": list(latency_samples),
+        "false_interruption_count": false_interruption_count,
+        "barge_in_count": barge_in_count,
+        "barge_in_response_samples": list(barge_in_response_samples or []),
     }
 
 
@@ -210,5 +219,11 @@ def load_snapshot(data: Mapping[str, Any]) -> SessionSnapshot:
         ),
         latency_samples=tuple(
             float(value) for value in data.get("latency_samples", [])
+        ),
+        false_interruption_count=int(data.get("false_interruption_count", 0)),
+        barge_in_count=int(data.get("barge_in_count", 0)),
+        barge_in_response_samples=tuple(
+            float(value)
+            for value in data.get("barge_in_response_samples", [])
         ),
     )

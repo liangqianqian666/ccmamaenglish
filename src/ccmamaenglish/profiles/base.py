@@ -341,3 +341,21 @@ class ParentCommandAware(Protocol):
     def on_parent_exit(self) -> TurnInstruction:
         """Return the goodbye instruction; the gateway ends the session."""
         ...
+
+
+@runtime_checkable
+class InteractionQualityAware(Protocol):
+    """Optional: a profile that records barge-in naturalness signals.
+
+    ADR-0008: the gateway reports False Interruptions (noise resumed by the
+    framework) and the measured barge-in response time so the parent report
+    can carry both signals. Minimal profiles do not need to implement this.
+    """
+
+    def on_false_interruption(self) -> None:
+        """A false interruption was resumed and never became a real turn."""
+        ...
+
+    def record_barge_in_response(self, latency_ms: float) -> None:
+        """Record one measured barge-in response time, in milliseconds."""
+        ...

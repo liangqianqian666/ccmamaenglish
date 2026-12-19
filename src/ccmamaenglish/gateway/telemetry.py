@@ -1,0 +1,225 @@
+"""Lightweight instrumentation for startup timing and barge-in naturalness.
+
+ADR-0008 keeps telemetry at structured ``logger.info(..., extra=...)`` lines
+so a log collector can later build dashboards without re-instrumenting.
+
+* :class:`StartupChainCollector` records gateway startup spans, merges the
+  client's pre-connect spans (delivered over the ``cc-parent`` data channel)
+  by ``session_id``, and emits one ``startup chain`` log line.
+* :class:`InteractionQualityCollector` counts False Interruptions and measures
+  the barge-in response (user speech onset -> agent stops speaking).
+"""
+
+from __future__ import annotations
+
+import logging
+import math
+import time
+from collections.abc import Callable
+
+from .parent_channel import ClientTelemetry
+
+logger = logging.getLogger(__name__)
+
+
+def elapsed_ms(
+    started_at: float, *, clock: Callable[[], float] = time.perf_counter
+) -> float:
+    """Milliseconds elapsed since ``started_at``, rounded to 0.1 ms."""
+    return round(max(0.0, clock() - started_at) * 1000.0, 1)
+
+
+def _duration_ms(value: float) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise TypeError("duration_ms must be a number")
+    duration = float(value)
+    if not math.isfinite(duration) or duration < 0:
+        raise ValueError(f"duration_ms must be finite and >= 0, got {value!r}")
+    return round(duration, 1)
+
+
+class StartupChainCollector:
+    """Collect startup spans from client and gateway, emit one merged log.
+
+    Gateway spans are logged as soon as they are recorded. The merged
+    ``startup chain`` line is emitted once both sides are available (client
+    telemetry received and gateway startup complete), or by :meth:`finish`
+    with ``complete=False`` if the session ends first.
+    """
+
+    def __init__(
+        self,
+        *,
+        session_id: str,
+        logger: logging.Logger = logger,
+    ) -> None:
+        self.session_id = session_id
+        self._logger = logger
+        self._client_spans: dict[str, float] = {}
+        self._gateway_spans: dict[str, float] = {}
+        self._gateway_complete = False
+        self._emitted = False
+
+    @property
+    def gateway_complete(self) -> bool:
+        return self._gateway_complete
+
+    @property
+    def emitted(self) -> bool:
+        return self._emitted
+
+    def record_gateway_span(self, name: str, duration_ms: float) -> None:
+        """Record and log one gateway startup span."""
+        value = _duration_ms(duration_ms)
+        if name in self._gateway_spans:
+            return
+        self._gateway_spans[name] = value
+        self._log_span("gateway", name, value)
+
+    def record_client_telemetry(self, telemetry: ClientTelemetry) -> None:
+        """Merge one client telemetry packet; duplicate span names are ignored."""
+        if self._emitted:
+            return
+        known = set(self._client_spans) | set(self._gateway_spans)
+        for span in telemetry.spans:
+            if span.name in known:
+                continue
+            value = _duration_ms(span.duration_ms)
+            self._client_spans[span.name] = value
+            known.add(span.name)
+            self._log_span("client", span.name, value)
+        self._maybe_emit()
+
+    def mark_gateway_complete(self) -> None:
+        """Mark the gateway startup chain finished (greeting first frame)."""
+        self._gateway_complete = True
+        self._maybe_emit()
+
+    def finish(self) -> None:
+        """Emit whatever was collected once, when the session is ending."""
+        if not self._emitted:
+            self._emit()
+
+    def _log_span(self, source: str, name: str, duration_ms: float) -> None:
+        fields = {
+            "session_id": self.session_id,
+            "source": source,
+            "name": name,
+            "duration_ms": duration_ms,
+        }
+        self._logger.info(
+            "startup span: %s %s=%.1fms", source, name, duration_ms,
+            extra={"startup_span": fields},
+        )
+
+    def _maybe_emit(self) -> None:
+        if (
+            self._emitted
+            or not self._gateway_complete
+            or not self._client_spans
+        ):
+            return
+        self._emit()
+
+    def _emit(self) -> None:
+        spans = [
+            {"name": name, "duration_ms": duration, "source": "client"}
+            for name, duration in self._client_spans.items()
+        ] + [
+            {"name": name, "duration_ms": duration, "source": "gateway"}
+            for name, duration in self._gateway_spans.items()
+        ]
+        if not spans:
+            return
+        fields = {
+            "session_id": self.session_id,
+            "complete": self._gateway_complete,
+            "spans": spans,
+        }
+        self._logger.info(
+            "startup chain: session=%s spans=%s",
+            self.session_id,
+            spans,
+            extra={"startup_chain": fields},
+        )
+        self._emitted = True
+
+
+class InteractionQualityCollector:
+    """Barge-in naturalness signals: False Interruptions and barge-in speed."""
+
+    def __init__(self, *, logger: logging.Logger = logger) -> None:
+        self._logger = logger
+        self._false_interruptions = 0
+        self._barge_ins = 0
+        self._onset_at: float | None = None
+        self._pending_stop_ms: float | None = None
+        self._response_samples_ms: list[float] = []
+
+    @property
+    def false_interruption_count(self) -> int:
+        return self._false_interruptions
+
+    @property
+    def barge_in_count(self) -> int:
+        return self._barge_ins
+
+    @property
+    def response_samples_ms(self) -> tuple[float, ...]:
+        return tuple(self._response_samples_ms)
+
+    def on_barge_in_onset(self, at: float) -> None:
+        """A VAD onset was heard while the agent was speaking."""
+        self._onset_at = float(at)
+        self._pending_stop_ms = None
+
+    def on_agent_stopped_speaking(self, at: float) -> None:
+        """The agent left the speaking state; measure the barge-in response."""
+        if self._onset_at is None:
+            return
+        delta = max(0.0, float(at) - self._onset_at)
+        self._pending_stop_ms = round(delta * 1000.0, 1)
+
+    def on_false_interruption(self, *, resumed: bool) -> None:
+        """Count a resumed false interruption and drop the pending onset."""
+        if not resumed:
+            return
+        self._onset_at = None
+        self._pending_stop_ms = None
+        self._false_interruptions += 1
+        fields = {
+            "count": self._false_interruptions,
+            "resumed": True,
+        }
+        self._logger.info(
+            "false interruption: count=%d",
+            self._false_interruptions,
+            extra={"false_interruption": fields},
+        )
+
+    def on_barge_in_committed(self, now: float) -> float | None:
+        """Confirm a real barge-in; returns its response time in ms, if known."""
+        if self._pending_stop_ms is not None:
+            response_ms: float | None = self._pending_stop_ms
+        elif self._onset_at is not None:
+            response_ms = round(
+                max(0.0, float(now) - self._onset_at) * 1000.0, 1
+            )
+        else:
+            response_ms = None
+        self._onset_at = None
+        self._pending_stop_ms = None
+        self._barge_ins += 1
+        if response_ms is not None:
+            self._response_samples_ms.append(response_ms)
+        fields = {
+            "count": self._barge_ins,
+            "response_ms": response_ms,
+        }
+        self._logger.info(
+            "barge-in response: count=%d response_ms=%s",
+            self._barge_ins,
+            response_ms,
+            extra={"barge_in_response": fields},
+        )
+        return response_ms

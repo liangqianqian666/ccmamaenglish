@@ -137,6 +137,9 @@
 (() => {
   const { Room, RoomEvent, Track, ConnectionState } = LivekitClient;
   const PARENT_TOPIC = 'cc-parent';
+  // performance.now() marks the navigation origin; the startup chain is
+  // measured from page load to the room connection (ADR-0008).
+  const pageLoadAt = performance.now();
   const btn = document.getElementById('btn');
   const sink = document.createElement('div');
   sink.className = 'audio-sink';
@@ -184,6 +187,30 @@
   let room = null;
   let running = false;
   let busy = false;
+  let startupSpans = [];
+  let telemetryPending = false;
+
+  function roundMs(value) {
+    return Math.round(value * 10) / 10;
+  }
+
+  // Send the buffered startup spans once the agent is in the room. Data
+  // packets are not replayed for later joiners, so wait for a remote
+  // participant instead of publishing into an empty room.
+  function sendTelemetry() {
+    if (!telemetryPending) return;
+    if (!room || room.state !== ConnectionState.Connected) return;
+    if (room.remoteParticipants.size === 0) return;
+    telemetryPending = false;
+    try {
+      room.localParticipant.publishData(
+        encoder.encode(JSON.stringify({ type: 'cc.telemetry', spans: startupSpans })),
+        { reliable: true, topic: PARENT_TOPIC }
+      );
+    } catch (err) {
+      console.error('telemetry send failed', err);
+    }
+  }
 
   btn.addEventListener('click', async () => {
     if (busy) return;
@@ -315,6 +342,10 @@
 
     r.on(RoomEvent.TrackUnsubscribed, (track) => track.detach());
 
+    r.on(RoomEvent.ParticipantConnected, () => {
+      if (r === room) sendTelemetry();
+    });
+
     r.on(RoomEvent.DataReceived, (payload, participant, kind, topic) => {
       if (topic !== PARENT_TOPIC) return;
       try {
@@ -353,6 +384,9 @@
 
   async function connectAndStart() {
     resetTranscript();
+    telemetryPending = false;
+    const tapAt = performance.now();
+    startupSpans = [{ name: 'client.page_load', duration_ms: roundMs(pageLoadAt) }];
     room = new Room({
       adaptiveStream: false,
       dynacast: false,
@@ -375,8 +409,14 @@
     const res = await fetch('/token' + location.search, { cache: 'no-store' });
     if (!res.ok) throw new Error('token endpoint returned ' + res.status);
     const { url, token } = await res.json();
+    const tokenAt = performance.now();
+    startupSpans.push({ name: 'client.tap_to_token', duration_ms: roundMs(tokenAt - tapAt) });
 
     await room.connect(url, token);
+    const connectedAt = performance.now();
+    startupSpans.push({ name: 'client.token_to_connect', duration_ms: roundMs(connectedAt - tokenAt) });
+    telemetryPending = true;
+    sendTelemetry();
     await room.startAudio();
     await room.localParticipant.setMicrophoneEnabled(true);
     setRunning(true);

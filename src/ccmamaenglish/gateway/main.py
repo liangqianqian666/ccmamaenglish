@@ -44,8 +44,10 @@ from livekit.agents.metrics.usage import AgentSessionUsage
 from livekit.agents.voice import ConversationItemAddedEvent
 from livekit.agents.voice.events import (
     AgentFalseInterruptionEvent,
+    AgentStateChangedEvent,
     CloseEvent,
     SessionUsageUpdatedEvent,
+    SpeechCreatedEvent,
     UserStateChangedEvent,
 )
 from livekit.agents.voice.turn import TurnHandlingOptions
@@ -60,6 +62,7 @@ from ..config import (
 )
 from ..profiles.base import (
     AgentProfile,
+    InteractionQualityAware,
     ParentCommandAware,
     ParentReportAware,
     SessionCapAware,
@@ -88,10 +91,16 @@ from .parent_channel import (
     PARENT_TOPIC,
     ParentCommand,
     encode_message,
+    parse_client_telemetry,
     parse_parent_command,
 )
 from .session_context import SessionContext
 from .silence import SilenceScheduler, SilenceTracker
+from .telemetry import (
+    InteractionQualityCollector,
+    StartupChainCollector,
+    elapsed_ms,
+)
 from .usage import (
     END_AWAY_GOODBYE,
     END_COMPLETED,
@@ -252,6 +261,8 @@ class GatewayAgent(Agent):
         clock: Callable[[], float] | None = None,
         usage_reporter: UsageReporter | None = None,
         publisher: Callable[[dict[str, object]], None] | None = None,
+        telemetry: StartupChainCollector | None = None,
+        interaction_quality: InteractionQualityCollector | None = None,
     ) -> None:
         super().__init__(
             instructions=instruction.system_prompt,
@@ -325,6 +336,10 @@ class GatewayAgent(Agent):
             publisher or self._session_publish
         )
         self._parent_tasks: set[asyncio.Task[None]] = set()
+        # Startup-chain telemetry (ADR-0008): client spans arrive over the
+        # parent topic; the entrypoint owns the gateway spans and collector.
+        self._telemetry = telemetry
+        self._quality = interaction_quality or InteractionQualityCollector()
 
     def _session_agent_is_speaking(self) -> bool:
         return self.session.agent_state == "speaking"
@@ -409,7 +424,12 @@ class GatewayAgent(Agent):
         """
         if self._barge_in_pending:
             self._barge_in_pending = False
+            response_ms = self._quality.on_barge_in_committed(self._clock())
             self._profile.on_barge_in()
+            if response_ms is not None and isinstance(
+                self._profile, InteractionQualityAware
+            ):
+                self._profile.record_barge_in_response(response_ms)
 
         transcript = (new_message.text_content or "").strip()
         if transcript:
@@ -454,6 +474,7 @@ class GatewayAgent(Agent):
                 # Candidate only: the profile hears about it once the turn
                 # commits in ``on_user_turn_completed``.
                 self._barge_in_pending = True
+                self._quality.on_barge_in_onset(event.created_at)
         elif event.old_state == "speaking" and event.new_state != "speaking":
             self._silence.speech_stopped(event.created_at)
             if self._turns_completed:
@@ -495,11 +516,20 @@ class GatewayAgent(Agent):
         """Drop a pending barge-in when the framework resumes the reply.
 
         ``resumed=True`` means the onset was noise: the turn never committed,
-        so it must not reach the profile. ``resumed=False`` leaves the pending
-        flag in place for the upcoming committed turn.
+        so it must not reach the profile. It still counts as a False
+        Interruption (ADR-0008). ``resumed=False`` leaves the pending flag in
+        place for the upcoming committed turn.
         """
         if event.resumed:
             self._barge_in_pending = False
+            self._quality.on_false_interruption(resumed=True)
+            if isinstance(self._profile, InteractionQualityAware):
+                self._profile.on_false_interruption()
+
+    def on_agent_state_changed(self, event: AgentStateChangedEvent) -> None:
+        """Measure how fast the agent stopped speaking after a barge-in."""
+        if event.old_state == "speaking" and event.new_state != "speaking":
+            self._quality.on_agent_stopped_speaking(event.created_at)
 
     def _start_silence_watch(self) -> None:
         """Start the scaffold and away checkpoints for one silence episode.
@@ -666,7 +696,12 @@ class GatewayAgent(Agent):
         task.add_done_callback(self._parent_task_done)
 
     def on_parent_data(self, data: bytes | str) -> None:
-        """Parse one room data packet and schedule the Parent Panel command."""
+        """Parse one room data packet: client telemetry or a Parent Panel command."""
+        client_telemetry = parse_client_telemetry(data)
+        if client_telemetry is not None:
+            if self._telemetry is not None:
+                self._telemetry.record_client_telemetry(client_telemetry)
+            return
         command = parse_parent_command(data)
         if command is None:
             logger.info("ignored parent data packet")
@@ -891,18 +926,54 @@ async def entrypoint(ctx: JobContext) -> None:
     resources = SessionResources(engine_cache, http_session)
     agent: GatewayAgent | None = None
     session: AgentSession[None] | None = None
+    telemetry: StartupChainCollector | None = None
+    gateway_spans: list[tuple[str, float]] = []
     try:
+        connect_started = time.perf_counter()
         await ctx.connect()
+        gateway_spans.append(("gateway.ctx_connect", elapsed_ms(connect_started)))
+        # Register the data listener before any await so early client telemetry
+        # and Parent Panel commands are buffered until the agent exists.
+        pending_data: list[bytes | str] = []
+        agent_ref: list[GatewayAgent | None] = [None]
+
+        def on_data_received(packet: rtc.DataPacket) -> None:
+            if packet.topic != PARENT_TOPIC:
+                return
+            if agent_ref[0] is None:
+                pending_data.append(packet.data)
+            else:
+                agent_ref[0].on_parent_data(packet.data)
+
+        ctx.room.on("data_received", on_data_received)
         logger.info(
             "room metadata at connect: %d bytes", len(ctx.room.metadata or "")
         )
         # Room metadata can arrive slightly after connect; wait briefly for it.
+        metadata_started = time.perf_counter()
         raw_metadata = await wait_for_room_metadata(ctx.room)
+        gateway_spans.append(
+            ("gateway.wait_room_metadata", elapsed_ms(metadata_started))
+        )
         # Room metadata carries the cloud session context (account, child
         # profile, limits). No metadata means local open-source mode.
+        profile_started = time.perf_counter()
         context = SessionContext.from_metadata(raw_metadata)
         profile = load_profile(child=context.child)
         instruction = profile.on_session_start()
+        gateway_spans.append(
+            ("gateway.load_profile", elapsed_ms(profile_started))
+        )
+        session_id = (
+            str(profile.session_id)
+            if isinstance(profile, SessionIdentity)
+            else (context.session_id or "")
+        )
+        collector = StartupChainCollector(session_id=session_id, logger=logger)
+        telemetry = collector
+        for span_name, span_ms in gateway_spans:
+            collector.record_gateway_span(span_name, span_ms)
+        session_started = time.perf_counter()
         llm_model = _make_llm()
         session = AgentSession[None](
             stt=_make_stt(http_session),
@@ -926,7 +997,38 @@ async def entrypoint(ctx: JobContext) -> None:
             session_cap_seconds=context.effective_session_cap_seconds,
             session_context=context,
             usage_reporter=usage_reporter_from_env(),
+            telemetry=collector,
         )
+        greeting_started: float | None = None
+        greeting_recorded = False
+
+        def on_speech_created(event: SpeechCreatedEvent) -> None:
+            nonlocal greeting_started
+            if greeting_started is not None:
+                return
+            greeting_started = time.perf_counter()
+            collector.record_gateway_span(
+                "gateway.session_start", elapsed_ms(session_started)
+            )
+
+        def on_agent_state_changed(event: AgentStateChangedEvent) -> None:
+            nonlocal greeting_recorded
+            if (
+                greeting_recorded
+                or greeting_started is None
+                or event.new_state != "speaking"
+            ):
+                return
+            greeting_recorded = True
+            collector.record_gateway_span(
+                "gateway.greeting_first_frame",
+                elapsed_ms(greeting_started),
+            )
+            collector.mark_gateway_complete()
+
+        session.on("speech_created", on_speech_created)
+        session.on("agent_state_changed", on_agent_state_changed)
+        session.on("agent_state_changed", agent.on_agent_state_changed)
         session.on("user_state_changed", agent.on_user_state_changed)
         session.on(
             "agent_false_interruption", agent.on_agent_false_interruption
@@ -934,17 +1036,14 @@ async def entrypoint(ctx: JobContext) -> None:
         session.on("conversation_item_added", agent.on_conversation_item)
         session.on("session_usage_updated", agent.on_session_usage)
 
-        def on_data_received(packet: rtc.DataPacket) -> None:
-            # Only the Parent Panel topic carries commands (ADR-0005); any
-            # other room data packet is ignored.
-            if packet.topic != PARENT_TOPIC:
-                return
-            agent.on_parent_data(packet.data)
-
-        # Parent Panel commands arrive as room data packets (ADR-0005).
-        ctx.room.on("data_received", on_data_received)
+        # Parent Panel commands and telemetry arrive as room data packets.
+        agent_ref[0] = agent
+        for buffered in pending_data:
+            agent.on_parent_data(buffered)
+        pending_data.clear()
 
         def on_session_close(event: CloseEvent) -> None:
+            collector.finish()
             finalize_closed_session(
                 agent,
                 session.usage,
@@ -957,6 +1056,7 @@ async def entrypoint(ctx: JobContext) -> None:
 
         async def on_shutdown() -> None:
             try:
+                collector.finish()
                 # Capture the final cumulative LLM usage snapshot before the
                 # session closes, then finalize exactly once.
                 agent.record_session_usage(session.usage)
@@ -977,6 +1077,12 @@ async def entrypoint(ctx: JobContext) -> None:
             agent=agent,
             record=RecordingOptions(audio=False),
         )
+        if not greeting_recorded:
+            if greeting_started is None:
+                collector.record_gateway_span(
+                    "gateway.session_start", elapsed_ms(session_started)
+                )
+            collector.mark_gateway_complete()
         logger.info(
             "gateway session started: profile=%s level=%s voice=%s",
             type(profile).__name__,
@@ -984,6 +1090,8 @@ async def entrypoint(ctx: JobContext) -> None:
             instruction.voice.voice_id,
         )
     except Exception:
+        if telemetry is not None:
+            telemetry.finish()
         try:
             if agent is not None:
                 if session is not None:
