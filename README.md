@@ -185,11 +185,13 @@ AGENT_PROFILE=ccmamaenglish.profiles.echo:EchoProfile
 
 最小客户端，无 npm / 无构建：
 
-- `web/h5/index.html`：单文件页面，暖色卡通风格：静止的暖色天空画面、CC 头像和一个大号
-  开始/暂停按钮；DOM 中没有任何对话、字幕或转写文字（最新的「孩子 / CC」一句显示成对话气泡，
-  完整记录在下方气泡列表里，均由数据通道消息经 `textContent` 写入）。启动时的状态只用按钮
-  图标与 `aria-label` 表达，错误只写 console。页面保持静止（无动画 / `requestAnimationFrame`）。
-  唯一的第三方依赖是固定版本的 `livekit-client@2.24.1` UMD（jsDelivr，带 SRI）。
+- `web/h5/index.html`：单页 H5，CCmama 品牌风格（奶油底 + 深蓝 `#133a73` 描边 + 橙色大圆按钮）：
+  顶部 wordmark + 难度/退出药丸、圆形徽章人物头像与 `Hi` / `ABC` 装饰气泡、大号开始/暂停按钮、
+  最新一句对话气泡和下方气泡记录。DOM 中没有任何对话、字幕或转写文字（对话由数据通道消息经
+  `textContent` 写入）；启动时的状态只用按钮图标与 `aria-label` 表达，错误只写 console。页面
+  保持静止（无动画 / `requestAnimationFrame`）。本地品牌图：`web/h5/assets/ccmama-emblem.png`
+  与 `ccmama-wordmark.png`（从品牌资产图裁切、透明底、无水印）；唯一的第三方依赖是固定版本的
+  `livekit-client@2.24.1` UMD（jsDelivr，带 SRI）。
 - `tools/h5_demo.py`：Python 标准库 HTTP 服务，同源提供页面和 `/token`。它不属于安装包，也不在
   网关的依赖倒置扫描范围内。
 

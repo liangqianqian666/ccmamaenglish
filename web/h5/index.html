@@ -3,75 +3,86 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#ffe7b3">
+<meta name="theme-color" content="#fff0d3">
 <meta name="referrer" content="no-referrer">
-<title>CC</title>
+<title>CCmama</title>
 <style>
+  :root{--navy:#133a73;--navy-deep:#0f2f5e;--navy-shadow:rgba(19,58,115,.22);
+        --sky:#a7c8f2;--sky-soft:#e3f0ff;--orange:#f5a65b;--orange-deep:#e2873a;
+        --yellow:#fbe08a;--yellow-soft:#fff3c9;--cream-light:#fffaf0;--paper:#fffdf8}
   html,body{height:100%;margin:0;overflow:hidden;background:#fff4de}
   body{display:flex;flex-direction:column;-webkit-user-select:none;user-select:none;
-       touch-action:manipulation;-webkit-tap-highlight-color:transparent;color:#5a4632;
+       touch-action:manipulation;-webkit-tap-highlight-color:transparent;color:var(--navy);
        font-family:ui-rounded,"SF Pro Rounded","PingFang SC","Hiragino Sans GB",system-ui,sans-serif;
-       background:radial-gradient(circle at 82% 11%,#ffe08a 0 44px,#ffd76a 45px 50px,transparent 51px),
-                  linear-gradient(180deg,#ffe7b3 0%,#fff4de 55%,#fffaf0 100%)}
-  /* Static warm sky with two clouds; no animation (silent screen). */
-  .scene{position:fixed;inset:0;pointer-events:none}
-  .scene::before,.scene::after{content:"";position:absolute;background:#fff;border-radius:999px;opacity:.9}
-  .scene::before{width:110px;height:34px;top:96px;left:16px}
-  .scene::after{width:76px;height:26px;top:154px;right:34px}
-  /* Top row: current level, level ±, exit chat (Parent Panel, first level). */
+       background:radial-gradient(circle at 86% 10%,#f8d978 0 42px,#fbe08a 43px 48px,transparent 49px),
+                  linear-gradient(180deg,#fff0d3 0%,#fff4de 45%,#fff8e8 100%)}
+  /* Top row: CCmama wordmark, current level, level ±, exit chat (first level). */
   #topbar{position:relative;z-index:2;flex:none;display:flex;align-items:center;
        justify-content:space-between;gap:6px;flex-wrap:wrap;
-       padding:max(12px,env(safe-area-inset-top)) 14px 4px;color:#5a4632;font-size:14px}
-  .panel-level{font-weight:800;font-size:13px;background:#fff;border:2px solid #6b543c;
-       border-radius:999px;padding:6px 12px;box-shadow:0 3px 0 rgba(107,84,60,.35)}
+       padding:max(12px,env(safe-area-inset-top)) 14px 4px;color:var(--navy);font-size:14px}
+  .wordmark{height:24px;width:auto;display:block}
+  .top-actions{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+  .panel-level{display:flex;align-items:center;gap:5px;background:var(--paper);
+       border:2px solid var(--navy);border-radius:999px;padding:5px 11px;
+       font-weight:800;font-size:12px;box-shadow:0 3px 0 var(--navy-shadow)}
   #level{font-weight:900}
-  #level-stars{letter-spacing:1px;font-weight:400}
-  .top-actions{display:flex;gap:6px;flex-wrap:wrap}
-  #topbar button{border:2px solid #6b543c;border-radius:999px;padding:6px 11px;background:#fff;
-       color:#5a4632;font:inherit;font-size:12px;font-weight:800;cursor:pointer;
-       box-shadow:0 3px 0 rgba(107,84,60,.35)}
-  #topbar button:active{transform:translateY(2px);box-shadow:0 1px 0 rgba(107,84,60,.35)}
+  #level-stars{color:#f2b73d;letter-spacing:1px;font-size:11px}
+  #topbar button{border:2px solid var(--navy);border-radius:999px;padding:5px 10px;
+       background:var(--paper);color:var(--navy);font:inherit;font-size:12px;font-weight:800;
+       cursor:pointer;box-shadow:0 3px 0 var(--navy-shadow)}
+  #topbar button:active{transform:translateY(2px);box-shadow:0 1px 0 var(--navy-shadow)}
   #topbar button:disabled{opacity:.4}
-  #topbar #exit-chat{background:#ffd9c9}
+  #topbar #exit-chat{background:var(--sky-soft)}
   #stage{position:relative;z-index:1;flex:1 1 auto;min-height:0;display:flex;flex-direction:column;
-       align-items:center;justify-content:center;gap:10px;padding:4px 18px 10px}
-  .mascot{width:clamp(64px,17vmin,90px);height:auto;filter:drop-shadow(0 4px 0 rgba(107,84,60,.2))}
-  #btn{width:clamp(104px,28vmin,146px);aspect-ratio:1;padding:0;border:4px solid #fff;border-radius:50%;
-       background:linear-gradient(160deg,#ff9a6b,#ff6f61);color:#fff;
-       box-shadow:0 8px 0 #d9534a,0 14px 30px rgba(217,83,74,.35);
+       align-items:center;justify-content:center;gap:8px;padding:2px 18px 10px}
+  .mascot-wrap{position:relative;width:clamp(100px,min(40vmin,17vh),200px)}
+  .mascot{position:relative;z-index:1;width:100%;height:auto;display:block;
+       filter:drop-shadow(0 5px 0 rgba(19,58,115,.14))}
+  .moon{position:absolute;z-index:0;width:48%;height:auto;left:-19%;top:4%}
+  /* Brand speech-bubble chips are decoration, written through CSS content. */
+  .chip{position:absolute;z-index:2;background:#fff;border:2px solid var(--navy);border-radius:999px;
+       padding:3px 10px;font-weight:900;font-size:12px;line-height:1.2;color:var(--orange-deep);
+       box-shadow:0 3px 0 var(--navy-shadow)}
+  .chip.hi{top:12%;left:-5%;transform:rotate(-8deg)}
+  .chip.hi::before{content:"Hi"}
+  .chip.abc{bottom:15%;right:-5%;transform:rotate(7deg)}
+  .chip.abc::before{content:"ABC"}
+  #btn{width:clamp(80px,min(25vmin,11vh),132px);aspect-ratio:1;padding:0;border:4px solid var(--navy);
+       border-radius:50%;background:linear-gradient(160deg,#f9b877,var(--orange));color:#fff;
+       box-shadow:0 7px 0 var(--navy-deep),0 14px 26px rgba(19,58,115,.2);
        display:grid;place-items:center;cursor:pointer}
-  #btn:active{transform:translateY(5px);box-shadow:0 3px 0 #d9534a,0 8px 18px rgba(217,83,74,.3)}
+  #btn:active{transform:translateY(4px);box-shadow:0 3px 0 var(--navy-deep)}
   #btn:disabled{opacity:.55}
-  #btn svg{width:46%;height:46%}
+  #btn svg{width:44%;height:44%}
   #btn .pause{display:none}
   #btn[data-state="playing"] .play{display:none}
   #btn[data-state="playing"] .pause{display:block}
   /* Latest line as a speech bubble; filled by JS, hidden while idle. */
   .current-line{max-width:min(94%,440px);display:flex;gap:8px;align-items:flex-start;text-align:left;
-       background:#fff;border:2.5px solid #6b543c;border-radius:22px;padding:9px 15px;
-       font-size:clamp(14px,4.2vw,18px);font-weight:800;line-height:1.35;color:#5a4632;
-       box-shadow:0 4px 0 rgba(107,84,60,.28);max-height:92px;overflow:hidden}
+       background:var(--paper);border:2.5px solid var(--navy);border-radius:22px;padding:9px 15px;
+       font-size:clamp(14px,4.2vw,18px);font-weight:800;line-height:1.35;color:var(--navy);
+       box-shadow:0 4px 0 var(--navy-shadow);max-height:min(92px,12vh);overflow:hidden}
   .current-line[hidden]{display:none}
-  .who-chip{flex:none;font-size:11px;font-weight:900;padding:2px 7px;border-radius:999px;margin-top:2px;
-       background:#ffd166;border:1.5px solid #6b543c}
-  .current-line.child .who-chip{background:#bfe6a8}
+  .who-chip{flex:none;font-size:11px;font-weight:900;padding:2px 8px;border-radius:999px;margin-top:2px;
+       background:var(--yellow);border:1.5px solid var(--navy);color:var(--navy)}
+  .current-line.child .who-chip{background:var(--sky)}
   .current-text{word-break:break-word}
   /* Lower half: speech-bubble transcript sheet, visible by default. */
   #transcript-area{position:relative;z-index:2;flex:none;height:50vh;display:flex;
        flex-direction:column;gap:8px;padding:10px 14px max(12px,env(safe-area-inset-bottom));
-       background:#fffaf0;border-radius:26px 26px 0 0;border-top:2.5px solid #e8d5b5}
+       background:var(--cream-light);border-radius:26px 26px 0 0;border-top:2.5px solid #e9d6b4}
   #transcript-area.collapsed{height:auto}
   #transcript-head{display:flex;justify-content:flex-end;flex:none}
-  #toggle-transcript{border:2px solid #6b543c;background:#fff;color:#5a4632;border-radius:999px;
-       padding:3px 10px;font:inherit;font-size:11px;font-weight:800;cursor:pointer}
+  #toggle-transcript{border:2px solid var(--navy);background:#fff;color:var(--navy);
+       border-radius:999px;padding:3px 10px;font:inherit;font-size:11px;font-weight:800;cursor:pointer}
   #transcript{flex:1 1 auto;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;
        display:flex;flex-direction:column;gap:7px;padding:2px 2px 4px}
   #transcript[hidden]{display:none}
   .line{display:flex;gap:6px;align-items:flex-start;max-width:84%;padding:7px 11px;
-       border:2px solid #6b543c;border-radius:16px;font-size:13px;font-weight:700;
-       line-height:1.35;background:#fff}
-  .line.assistant{align-self:flex-start;background:#fff}
-  .line.child{align-self:flex-end;background:#d9f0c9;border-color:#4e7d42}
+       border:2px solid var(--navy);border-radius:16px;font-size:13px;font-weight:700;
+       line-height:1.35;background:var(--paper);color:var(--navy)}
+  .line.assistant{align-self:flex-start;background:var(--yellow-soft)}
+  .line.child{align-self:flex-end;background:var(--sky-soft)}
   .who{flex:none;font-size:10px;font-weight:900;opacity:.65;margin-top:1px}
   .line-text{word-break:break-word}
   /* Audio elements stay in the DOM but are invisible and non-interactive. */
@@ -79,11 +90,10 @@
 </style>
 </head>
 <body>
-<div class="scene" aria-hidden="true"></div>
-
 <header id="topbar">
-  <span class="panel-level">当前难度 <strong id="level">-</strong><span id="level-stars"></span></span>
+  <img class="wordmark" src="assets/ccmama-wordmark.png" alt="CCmama">
   <div class="top-actions">
+    <span class="panel-level">当前难度 <strong id="level">-</strong><span id="level-stars"></span></span>
     <button id="level-down" type="button" aria-label="难度减">难度−</button>
     <button id="level-up" type="button" aria-label="难度加">难度＋</button>
     <button id="exit-chat" type="button" hidden>退出聊天</button>
@@ -91,17 +101,20 @@
 </header>
 
 <main id="stage">
-  <svg class="mascot" viewBox="0 0 120 120" aria-hidden="true">
-    <circle cx="60" cy="64" r="46" fill="#ffd166" stroke="#6b543c" stroke-width="4"/>
-    <circle cx="44" cy="57" r="6" fill="#5a4632"/>
-    <circle cx="76" cy="57" r="6" fill="#5a4632"/>
-    <path d="M43 75 Q60 92 77 75" stroke="#5a4632" stroke-width="6" fill="none" stroke-linecap="round"/>
-    <circle cx="30" cy="72" r="7" fill="#ff9a7a" opacity=".6"/>
-    <circle cx="90" cy="72" r="7" fill="#ff9a7a" opacity=".6"/>
-    <path d="M18 50 Q30 10 60 12 Q90 10 102 50" stroke="#6b543c" stroke-width="5" fill="none" stroke-linecap="round"/>
-    <rect x="10" y="44" width="12" height="22" rx="6" fill="#ff8f6b" stroke="#6b543c" stroke-width="3"/>
-    <rect x="98" y="44" width="12" height="22" rx="6" fill="#ff8f6b" stroke="#6b543c" stroke-width="3"/>
-  </svg>
+  <div class="mascot-wrap">
+    <svg class="moon" viewBox="0 0 100 100" aria-hidden="true">
+      <defs>
+        <mask id="moon-cut">
+          <rect width="100" height="100" fill="#fff"/>
+          <circle cx="68" cy="34" r="40" fill="#000"/>
+        </mask>
+      </defs>
+      <circle cx="46" cy="54" r="42" fill="#fbe08a" mask="url(#moon-cut)"/>
+    </svg>
+    <img class="mascot" src="assets/ccmama-emblem.png" alt="">
+    <span class="chip hi" aria-hidden="true"></span>
+    <span class="chip abc" aria-hidden="true"></span>
+  </div>
   <button id="btn" data-state="paused" aria-label="开始">
     <svg class="play" viewBox="0 0 100 100" aria-hidden="true">
       <path d="M32 20 L80 50 L32 80 Z" fill="currentColor"/>
@@ -189,7 +202,7 @@
 
   function setLevel(level) {
     levelEl.textContent = String(level);
-    levelStars.textContent = '⭐'.repeat(level);
+    levelStars.textContent = '●'.repeat(level);
     levelDown.disabled = level <= 1;
     levelUp.disabled = level >= 5;
   }
