@@ -1,6 +1,6 @@
 [project]
 name = "ccmamaenglish"
-version = "0.2.0"
+version = "0.5.0"
 description = "CCmamaEnglish — screen-free English voice coach for young children (Base B skeleton)"
 license = {text = "PolyForm-Noncommercial-1.0.0"}
 requires-python = ">=3.10,<3.15"
