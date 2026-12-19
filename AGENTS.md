@@ -17,17 +17,17 @@
 
 与 CI 相同。首次克隆启用 pre-commit hook：`git config core.hooksPath .githooks`。
 
+## 发布
+
+- 版本号用 SemVer（`vX.Y.Z`；0.x 时新功能进次版本号）。tag 与 `pyproject.toml`、`src/ccmamaenglish/__init__.py` 的版本保持一致，CI 在推 tag 时校验。
+- 顺序：功能提交 → `chore(release): vX.Y.Z`（只改这两处版本号）→ `git tag -a vX.Y.Z` 打在发布提交上，写一句发布说明 → 代码和 tag 一起 push。
+
 ## 并行开发（worktree）
 
-一个功能一个 worktree，各用独立分支和 `.venv`，互不干扰（Claude Code / Codex / 手动通用）：
+一个功能一个 worktree，各用独立分支和 `.venv`，互不干扰：
 
-```bash
-scripts/new-worktree.sh <name> [base-ref]   # 默认从 integration/child-english-base 切（分支不存在则 HEAD）
-```
-
-脚本建 `.worktrees/<name>` + 分支 `feat/<name>`，软链 `.env` 与 `brand/`，建独立 `.venv` 并装 `.[dev]`。
-Claude Code 里直接 `/sisi-newworktree <name>` 创建、`/sisi-rmworktree <name>` 清理。
-在该目录里起各自的 agent 会话；收尾 `git worktree remove .worktrees/<name>` + `git branch -d feat/<name>`。
+- 创建：`scripts/new-worktree.sh <name> [base-ref]`（默认从 `integration/child-english-base` 切，分支不存在则 HEAD；脚本会打印路径与收尾命令）。Claude Code 里用 `/sisi-newworktree <name>`。
+- 清理：Claude Code 里用 `/sisi-rmworktree <name>`；手动则按脚本打印的 `git worktree remove` + `git branch -d`。
 
 ## 约定
 

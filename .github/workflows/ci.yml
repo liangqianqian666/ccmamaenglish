@@ -3,6 +3,7 @@ name: CI
 on:
   push:
     branches: [main, "integration/**"]
+    tags: ["v*"]
   pull_request:
 
 permissions:
@@ -39,3 +40,27 @@ jobs:
         run: pytest -q
       - name: Type check
         run: mypy src
+
+  release-tag:
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Check release tag
+        run: |
+          tag="$GITHUB_REF_NAME"
+          if ! printf '%s' "$tag" | grep -qE '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "release tag $tag is not vX.Y.Z"
+            exit 1
+          fi
+          if [ "$(git cat-file -t "$tag")" != "tag" ]; then
+            echo "release tag $tag must be annotated (git tag -a)"
+            exit 1
+          fi
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' pyproject.toml | head -n 1)
+          if [ "v$version" != "$tag" ]; then
+            echo "tag $tag does not match pyproject version $version"
+            exit 1
+          fi

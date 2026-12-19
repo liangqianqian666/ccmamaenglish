@@ -7,6 +7,10 @@ server tests bind an ephemeral loopback port only. No real secrets are used.
 from __future__ import annotations
 
 import json
+import re
+import shutil
+import subprocess
+import tempfile
 import threading
 import urllib.error
 import urllib.request
@@ -146,6 +150,26 @@ def test_page_is_static_while_idle() -> None:
     assert "@keyframes" not in html
     assert "requestAnimationFrame" not in html
     assert "<video" not in html
+
+
+def test_inline_script_is_valid_javascript() -> None:
+    scripts = re.findall(
+        r"<script(?![^>]*\bsrc=)[^>]*>(.*?)</script>", page_html(), flags=re.S | re.I
+    )
+    assert scripts, "page has no inline <script>"
+
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node not installed; inline script syntax check skipped")
+
+    for script in scripts:
+        with tempfile.NamedTemporaryFile("w", suffix=".js", encoding="utf-8") as fh:
+            fh.write(script)
+            fh.flush()
+            result = subprocess.run(
+                [node, "--check", fh.name], capture_output=True, text=True, check=False
+            )
+        assert result.returncode == 0, result.stderr
 
 
 class _VisibleText(HTMLParser):
