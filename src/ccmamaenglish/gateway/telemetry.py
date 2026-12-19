@@ -6,6 +6,8 @@ so a log collector can later build dashboards without re-instrumenting.
 * :class:`StartupChainCollector` records gateway startup spans, merges the
   client's pre-connect spans (delivered over the ``cc-parent`` data channel)
   by ``session_id``, and emits one ``startup chain`` log line.
+  :class:`GatewayStartupTracker` drives its ``gateway.session_start`` and
+  ``gateway.greeting_first_frame`` spans around ``AgentSession.start``.
 * :class:`InteractionQualityCollector` counts False Interruptions and measures
   the barge-in response (user speech onset -> agent stops speaking).
 """
@@ -59,10 +61,6 @@ class StartupChainCollector:
         self._gateway_spans: dict[str, float] = {}
         self._gateway_complete = False
         self._emitted = False
-
-    @property
-    def gateway_complete(self) -> bool:
-        return self._gateway_complete
 
     @property
     def emitted(self) -> bool:
@@ -145,15 +143,72 @@ class StartupChainCollector:
         self._emitted = True
 
 
+class GatewayStartupTracker:
+    """Record the gateway's ``session_start`` and greeting span.
+
+    ``AgentSession.start`` returns before the asynchronous ``on_enter``
+    greeting finishes, so the gateway cannot treat start's return as the end
+    of startup. The tracker ends the session-start span when ``session.start``
+    returns, then measures ``greeting_first_frame`` until the agent first
+    enters the speaking state (the first audio frame).
+    """
+
+    def __init__(
+        self,
+        collector: StartupChainCollector,
+        *,
+        greeting_expected: bool,
+        clock: Callable[[], float] = time.perf_counter,
+    ) -> None:
+        self._collector = collector
+        self._greeting_expected = greeting_expected
+        self._clock = clock
+        self._setup_started = clock()
+        self._session_ready_at: float | None = None
+        self._greeting_started = False
+
+    def on_session_ready(self) -> None:
+        """``AgentSession.start`` returned; record its span and arm greeting."""
+        self._collector.record_gateway_span(
+            "gateway.session_start", elapsed_ms(self._setup_started, clock=self._clock)
+        )
+        self._session_ready_at = self._clock()
+        if not self._greeting_expected:
+            self._collector.mark_gateway_complete()
+        elif self._greeting_started:
+            self._finish_greeting(self._setup_started)
+
+    def on_agent_speaking(self) -> None:
+        """The agent entered ``speaking`` (its first audio frame started)."""
+        if not self._greeting_expected or self._greeting_started:
+            return
+        self._greeting_started = True
+        if self._session_ready_at is not None:
+            self._finish_greeting(self._session_ready_at)
+
+    def _finish_greeting(self, started_at: float) -> None:
+        self._collector.record_gateway_span(
+            "gateway.greeting_first_frame",
+            elapsed_ms(started_at, clock=self._clock),
+        )
+        self._collector.mark_gateway_complete()
+
+
 class InteractionQualityCollector:
     """Barge-in naturalness signals: False Interruptions and barge-in speed."""
 
-    def __init__(self, *, logger: logging.Logger = logger) -> None:
+    def __init__(
+        self,
+        *,
+        session_id: str = "",
+        logger: logging.Logger = logger,
+    ) -> None:
         self._logger = logger
+        self._session_id = session_id
         self._false_interruptions = 0
         self._barge_ins = 0
         self._onset_at: float | None = None
-        self._pending_stop_ms: float | None = None
+        self._measured_stop_ms: float | None = None
         self._response_samples_ms: list[float] = []
 
     @property
@@ -171,23 +226,24 @@ class InteractionQualityCollector:
     def on_barge_in_onset(self, at: float) -> None:
         """A VAD onset was heard while the agent was speaking."""
         self._onset_at = float(at)
-        self._pending_stop_ms = None
+        self._measured_stop_ms = None
 
     def on_agent_stopped_speaking(self, at: float) -> None:
         """The agent left the speaking state; measure the barge-in response."""
         if self._onset_at is None:
             return
         delta = max(0.0, float(at) - self._onset_at)
-        self._pending_stop_ms = round(delta * 1000.0, 1)
+        self._measured_stop_ms = round(delta * 1000.0, 1)
 
     def on_false_interruption(self, *, resumed: bool) -> None:
         """Count a resumed false interruption and drop the pending onset."""
         if not resumed:
             return
         self._onset_at = None
-        self._pending_stop_ms = None
+        self._measured_stop_ms = None
         self._false_interruptions += 1
         fields = {
+            "session_id": self._session_id,
             "count": self._false_interruptions,
             "resumed": True,
         }
@@ -199,8 +255,8 @@ class InteractionQualityCollector:
 
     def on_barge_in_committed(self, now: float) -> float | None:
         """Confirm a real barge-in; returns its response time in ms, if known."""
-        if self._pending_stop_ms is not None:
-            response_ms: float | None = self._pending_stop_ms
+        if self._measured_stop_ms is not None:
+            response_ms: float | None = self._measured_stop_ms
         elif self._onset_at is not None:
             response_ms = round(
                 max(0.0, float(now) - self._onset_at) * 1000.0, 1
@@ -208,11 +264,12 @@ class InteractionQualityCollector:
         else:
             response_ms = None
         self._onset_at = None
-        self._pending_stop_ms = None
+        self._measured_stop_ms = None
         self._barge_ins += 1
         if response_ms is not None:
             self._response_samples_ms.append(response_ms)
         fields = {
+            "session_id": self._session_id,
             "count": self._barge_ins,
             "response_ms": response_ms,
         }

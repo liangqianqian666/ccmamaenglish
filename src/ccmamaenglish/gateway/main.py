@@ -47,7 +47,6 @@ from livekit.agents.voice.events import (
     AgentStateChangedEvent,
     CloseEvent,
     SessionUsageUpdatedEvent,
-    SpeechCreatedEvent,
     UserStateChangedEvent,
 )
 from livekit.agents.voice.turn import TurnHandlingOptions
@@ -97,6 +96,7 @@ from .parent_channel import (
 from .session_context import SessionContext
 from .silence import SilenceScheduler, SilenceTracker
 from .telemetry import (
+    GatewayStartupTracker,
     InteractionQualityCollector,
     StartupChainCollector,
     elapsed_ms,
@@ -262,7 +262,6 @@ class GatewayAgent(Agent):
         usage_reporter: UsageReporter | None = None,
         publisher: Callable[[dict[str, object]], None] | None = None,
         telemetry: StartupChainCollector | None = None,
-        interaction_quality: InteractionQualityCollector | None = None,
     ) -> None:
         super().__init__(
             instructions=instruction.system_prompt,
@@ -339,7 +338,9 @@ class GatewayAgent(Agent):
         # Startup-chain telemetry (ADR-0008): client spans arrive over the
         # parent topic; the entrypoint owns the gateway spans and collector.
         self._telemetry = telemetry
-        self._quality = interaction_quality or InteractionQualityCollector()
+        self._quality = InteractionQualityCollector(
+            session_id=str(self._context.session_id or session_id or "")
+        )
 
     def _session_agent_is_speaking(self) -> bool:
         return self.session.agent_state == "speaking"
@@ -964,16 +965,23 @@ async def entrypoint(ctx: JobContext) -> None:
         gateway_spans.append(
             ("gateway.load_profile", elapsed_ms(profile_started))
         )
-        session_id = (
+        profile_session_id = (
             str(profile.session_id)
             if isinstance(profile, SessionIdentity)
-            else (context.session_id or "")
+            else ""
         )
+        # Match the Usage Record: cloud room metadata wins over a
+        # profile-generated id so client / gateway / cloud correlate (ADR-0008).
+        session_id = str(context.session_id or profile_session_id or "")
         collector = StartupChainCollector(session_id=session_id, logger=logger)
         telemetry = collector
         for span_name, span_ms in gateway_spans:
             collector.record_gateway_span(span_name, span_ms)
-        session_started = time.perf_counter()
+        startup_tracker = GatewayStartupTracker(
+            collector,
+            greeting_expected=bool(instruction.proactive_text),
+            clock=time.perf_counter,
+        )
         llm_model = _make_llm()
         session = AgentSession[None](
             stt=_make_stt(http_session),
@@ -999,35 +1007,13 @@ async def entrypoint(ctx: JobContext) -> None:
             usage_reporter=usage_reporter_from_env(),
             telemetry=collector,
         )
-        greeting_started: float | None = None
-        greeting_recorded = False
+        def on_session_agent_state_changed(
+            event: AgentStateChangedEvent,
+        ) -> None:
+            if event.new_state == "speaking":
+                startup_tracker.on_agent_speaking()
 
-        def on_speech_created(event: SpeechCreatedEvent) -> None:
-            nonlocal greeting_started
-            if greeting_started is not None:
-                return
-            greeting_started = time.perf_counter()
-            collector.record_gateway_span(
-                "gateway.session_start", elapsed_ms(session_started)
-            )
-
-        def on_agent_state_changed(event: AgentStateChangedEvent) -> None:
-            nonlocal greeting_recorded
-            if (
-                greeting_recorded
-                or greeting_started is None
-                or event.new_state != "speaking"
-            ):
-                return
-            greeting_recorded = True
-            collector.record_gateway_span(
-                "gateway.greeting_first_frame",
-                elapsed_ms(greeting_started),
-            )
-            collector.mark_gateway_complete()
-
-        session.on("speech_created", on_speech_created)
-        session.on("agent_state_changed", on_agent_state_changed)
+        session.on("agent_state_changed", on_session_agent_state_changed)
         session.on("agent_state_changed", agent.on_agent_state_changed)
         session.on("user_state_changed", agent.on_user_state_changed)
         session.on(
@@ -1077,12 +1063,9 @@ async def entrypoint(ctx: JobContext) -> None:
             agent=agent,
             record=RecordingOptions(audio=False),
         )
-        if not greeting_recorded:
-            if greeting_started is None:
-                collector.record_gateway_span(
-                    "gateway.session_start", elapsed_ms(session_started)
-                )
-            collector.mark_gateway_complete()
+        # session.start returns before the asynchronous on_enter greeting
+        # finishes; the tracker ends the chain on the greeting's first frame.
+        startup_tracker.on_session_ready()
         logger.info(
             "gateway session started: profile=%s level=%s voice=%s",
             type(profile).__name__,

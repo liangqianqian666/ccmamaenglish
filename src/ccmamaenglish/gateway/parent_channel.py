@@ -1,9 +1,9 @@
 """Wire protocol for the Parent Panel data channel (ADR-0005).
 
 The H5 page and the gateway exchange small JSON messages over one LiveKit data
-topic: commands travel H5 -> gateway, transcript lines and the current level
-travel gateway -> H5. Malformed or unknown packets parse to ``None`` so a bad
-message can never break a session.
+topic: commands and startup telemetry travel H5 -> gateway, transcript lines
+and the current level travel gateway -> H5. Malformed or unknown packets parse
+to ``None`` so a bad message can never break a session.
 """
 
 from __future__ import annotations

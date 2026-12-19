@@ -114,21 +114,8 @@ def build_parent_report(payload: ReportInput) -> dict[str, object]:
         [entry.turn.transcript for entry in payload.turns]
     )
     pool = {word.casefold() for word in payload.vocab_pool}
-    avg_latency = (
-        int(round(sum(payload.latency_samples) / len(payload.latency_samples)))
-        if payload.latency_samples
-        else 0
-    )
-    avg_barge_in_response = (
-        int(
-            round(
-                sum(payload.barge_in_response_samples)
-                / len(payload.barge_in_response_samples)
-            )
-        )
-        if payload.barge_in_response_samples
-        else 0
-    )
+    avg_latency = _average_ms(payload.latency_samples)
+    avg_barge_in_response = _average_ms(payload.barge_in_response_samples)
 
     report_turns: list[dict[str, object]] = []
     for entry in payload.turns:
@@ -187,3 +174,10 @@ def build_parent_report(payload: ReportInput) -> dict[str, object]:
 
 def _count(turns: Sequence[ReportTurn], signal: TurnSignal) -> int:
     return sum(1 for entry in turns if entry.turn.signal is signal)
+
+
+def _average_ms(samples: Sequence[float]) -> int:
+    """Integer-rounded mean; ``0`` when no sample was reported."""
+    if not samples:
+        return 0
+    return int(round(sum(samples) / len(samples)))

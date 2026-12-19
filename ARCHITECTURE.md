@@ -120,6 +120,7 @@ Profile → 网关（指令）：
   - `SessionIdentity.session_id`：会话标识，写入 Usage Record / 报告。
   - `ParentReportAware.build_parent_report()`：会话结束生成家长报告。
   - `ParentCommandAware.on_parent_level_adjust(delta)` / `on_parent_exit()`：家长面板的实时指令（手动 ± 难度、温柔告别退出，`end_reason=parent_exit`）；未实现则命令被忽略（ADR-0004/0005）。
+  - `InteractionQualityAware.on_false_interruption()` / `record_barge_in_response(latency_ms)`：记住被打断自然度信号（False Interruption 次数与真打断响应毫秒）；未实现则两类信号只进网关日志（ADR-0008）。
   - 构造期接收孩子上下文：工厂函数声明 `child_profile` 关键字参数即生效，`load_profile` 用 `inspect.signature` 探测（可调用对象的关键字参数无法在运行时安全探测，故保留签名检查并在此写明约定）。
 - Profile 状态**可序列化**（JSON），供家长报告 / 后台同步。
 
@@ -152,7 +153,7 @@ Profile → 网关（指令）：
 1. **已定（票 11；ADR-0004 修订）——家长报告精确字段：**
    - 顶层固定四块：`session` / `metrics` / `level_change_events` / `turns`；全部 JSON 可序列化，只含文本与指标，**不含音频**。事后降级建议（`suggested_action` / `suggested_level` / `parent_action`）已由 ADR-0004 删除——难度由家长在监督面板实时手动调整。
    - `session`：`session_id`、`child_id`（MVP 单孩子可配置）、`started_at`/`ended_at`（ISO8601 UTC）、`duration_seconds`、`initial_level`/`final_level`。
-   - `metrics`：`total_turns`、`fluent_count`、`chinese_fluent_count`、`help_request_count`、`stuck_count`、`scaffold_count`、`avg_response_latency_ms`（无样本时为 0）、`silence_total_ms`（**只累计 `observe_silence` 的真实 gap**；网关 2.5s/90s 定时检查点不计入，避免 60s 缺席报成 62.5s）、`vocab_unique`、`vocab_target_hit`、`level_change_events`。
+   - `metrics`：`total_turns`、`fluent_count`、`chinese_fluent_count`、`help_request_count`、`stuck_count`、`scaffold_count`、`avg_response_latency_ms`（无样本时为 0）、`silence_total_ms`（**只累计 `observe_silence` 的真实 gap**；网关 2.5s/90s 定时检查点不计入，避免 60s 缺席报成 62.5s）、`vocab_unique`、`vocab_target_hit`、`level_change_events`、`false_interruption_count`、`barge_in_count`、`avg_barge_in_response_ms`（无样本时为 0）。
    - `level_change_events[]`：`at`（ISO8601）、`from`/`to`（1–5）、`reason`（`parent_adjust`）。
    - `turns[]`（MVP 全量存）：`seq`、`child_text`、`child_signal`（`fluent` / `partial_success` / `help` / `stuck` / `silence`，分类器 `pending` 映射为 `silence`）、`ai_text`、`ai_mode`（`immersion` / `scaffolding`）、`ai_level`（1–5）、`is_stuck_highlight`。`ai_text` **只配对 `on_turn_end` 之后的第一条 assistant 回复**；问候/支架/重抛/告别等主动语音与额外 assistant 消息不追加到孩子轮次。
    - 词汇口径：孩子转写按正则 `[A-Za-z]+` 提取、小写去重得 `vocab_unique`；与最终 Level 词汇池交集得 `vocab_target_hit`。

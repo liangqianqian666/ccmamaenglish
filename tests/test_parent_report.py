@@ -438,11 +438,17 @@ def test_barge_in_naturalness_metrics_are_reported_and_round_trip() -> None:
     assert metrics["avg_barge_in_response_ms"] == 200
 
 
-def test_invalid_barge_in_response_is_rejected() -> None:
+@pytest.mark.parametrize("value", [-1.0, float("nan"), float("inf")])
+def test_invalid_barge_in_response_is_rejected(value: float) -> None:
     profile = ChildEnglishProfile(clock=FixedClock(SESSION_START, SESSION_END))
 
     with pytest.raises(ValueError):
-        profile.record_barge_in_response(-1.0)
+        profile.record_barge_in_response(value)
+
+
+def test_bool_barge_in_response_is_rejected() -> None:
+    profile = ChildEnglishProfile(clock=FixedClock(SESSION_START, SESSION_END))
+
     with pytest.raises(TypeError):
         profile.record_barge_in_response(True)  # type: ignore[arg-type]
 

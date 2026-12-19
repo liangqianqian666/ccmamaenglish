@@ -160,7 +160,9 @@ cat "$HOME/ccmamaenglish-demo-evidence/parent-report-live.json" | .venv/bin/pyth
 ```
 
 镜头里展示 `session` / `metrics` / `level_change_events` / `turns`
-四块，以及 `avg_response_latency_ms`（来自真实 TTFT 样本）。
+四块，以及 `avg_response_latency_ms`（来自真实 TTFT 样本）与
+`false_interruption_count` / `barge_in_count` / `avg_barge_in_response_ms`
+（打断自然度，ADR-0008）。
 `level_change_events` 的 `reason` 为 `parent_adjust`（家长手动调级）。
 
 **合成证据工具**（不录音、不联网、不是 live run）：

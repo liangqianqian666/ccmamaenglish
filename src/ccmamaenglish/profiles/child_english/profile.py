@@ -24,6 +24,7 @@ Reporting and snapshot serialization live in ``report.py`` /
 from __future__ import annotations
 
 import logging
+import math
 import time
 import uuid
 from collections.abc import Callable, Mapping
@@ -546,13 +547,7 @@ class ChildEnglishProfile:
 
     def record_barge_in_response(self, latency_ms: float) -> None:
         """Record one measured barge-in response time, in milliseconds."""
-        if isinstance(latency_ms, bool) or not isinstance(
-            latency_ms, (int, float)
-        ):
-            raise TypeError("latency_ms must be a number")
-        if latency_ms < 0:
-            raise ValueError("latency_ms must not be negative")
-        self._barge_in_response_samples.append(float(latency_ms))
+        self._barge_in_response_samples.append(_validated_latency_ms(latency_ms))
 
     def on_turn_end(self) -> TurnInstruction:
         # An observed-silence ladder reset is deferred until the next real
@@ -598,11 +593,7 @@ class ChildEnglishProfile:
 
     def record_response_latency(self, latency_ms: float) -> None:
         """Record one measured first-response latency sample, in milliseconds."""
-        if isinstance(latency_ms, bool) or not isinstance(latency_ms, (int, float)):
-            raise TypeError("latency_ms must be a number")
-        if latency_ms < 0:
-            raise ValueError("latency_ms must not be negative")
-        self._latency_samples.append(float(latency_ms))
+        self._latency_samples.append(_validated_latency_ms(latency_ms))
 
     def on_parent_level_adjust(self, delta: int) -> TurnInstruction:
         """Move the level by ``delta`` rungs for the Parent Panel (ADR-0004).
@@ -952,6 +943,15 @@ def _is_small_talk(transcript: str) -> bool:
             return True
         return all(word in _SMALL_TALK_WORDS for word in words)
     return any(greeting in text for greeting in _CHINESE_GREETINGS)
+
+
+def _validated_latency_ms(latency_ms: float) -> float:
+    """Validate one non-negative, finite millisecond sample."""
+    if isinstance(latency_ms, bool) or not isinstance(latency_ms, (int, float)):
+        raise TypeError("latency_ms must be a number")
+    if not math.isfinite(latency_ms) or latency_ms < 0:
+        raise ValueError("latency_ms must be finite and not negative")
+    return float(latency_ms)
 
 
 def _topic_key(topic: str) -> str:

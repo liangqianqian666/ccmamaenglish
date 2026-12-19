@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from typing import Any
-
 import pytest
 from livekit.agents import llm
 from livekit.agents.voice import ConversationItemAddedEvent
@@ -16,22 +14,7 @@ from ccmamaenglish.gateway.metrics import (
     extract_user_timings,
     summarize,
 )
-
-
-class RecordingLogger:
-    """Captures ``logger.info`` calls so aggregation can be asserted."""
-
-    def __init__(self) -> None:
-        self.records: list[tuple[str, dict[str, Any]]] = []
-
-    def info(
-        self,
-        message: str,
-        *args: object,
-        extra: dict[str, Any] | None = None,
-    ) -> None:
-        rendered = message % args if args else message
-        self.records.append((rendered, dict(extra or {})))
+from tests.support.fakes import RecordingLogger
 
 
 def _assistant(

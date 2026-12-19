@@ -6,11 +6,19 @@ parsed from the cc-parent data channel and the collectors are driven directly.
 
 from __future__ import annotations
 
+import asyncio
 import json
 from typing import Any
 
 import pytest
+from livekit.agents import llm
+from livekit.agents.voice.events import (
+    AgentFalseInterruptionEvent,
+    AgentStateChangedEvent,
+    UserStateChangedEvent,
+)
 
+from ccmamaenglish.gateway.main import GatewayAgent, TtsEngineCache
 from ccmamaenglish.gateway.parent_channel import (
     EXIT,
     LEVEL_ADJUST,
@@ -21,39 +29,12 @@ from ccmamaenglish.gateway.parent_channel import (
     parse_parent_command,
 )
 from ccmamaenglish.gateway.telemetry import (
+    GatewayStartupTracker,
     InteractionQualityCollector,
     StartupChainCollector,
 )
-from livekit.agents import llm
-from livekit.agents.voice.events import (
-    AgentFalseInterruptionEvent,
-    AgentStateChangedEvent,
-    UserStateChangedEvent,
-)
-
-from ccmamaenglish.gateway.main import GatewayAgent, TtsEngineCache
-from ccmamaenglish.profiles.base import InteractionQualityAware
 from ccmamaenglish.profiles.child_english import ChildEnglishProfile
-from tests.support.fakes import FakeEngine
-
-
-class RecordingLogger:
-    """Captures ``logger.info`` calls so structured fields can be asserted."""
-
-    def __init__(self) -> None:
-        self.records: list[tuple[str, dict[str, Any]]] = []
-
-    def info(
-        self,
-        message: str,
-        *args: object,
-        extra: dict[str, Any] | None = None,
-    ) -> None:
-        rendered = message % args if args else message
-        self.records.append((rendered, dict(extra or {})))
-
-    def with_key(self, key: str) -> list[dict[str, Any]]:
-        return [extra[key] for _, extra in self.records if key in extra]
+from tests.support.fakes import FakeEngine, RecordingLogger
 
 
 # --- wire protocol ---------------------------------------------------------
@@ -327,7 +308,9 @@ def test_bool_gateway_duration_is_rejected() -> None:
 
 def test_false_interruption_resumed_counts_and_logs() -> None:
     recorder = RecordingLogger()
-    quality = InteractionQualityCollector(logger=recorder)
+    quality = InteractionQualityCollector(
+        session_id="sess-1", logger=recorder
+    )
 
     quality.on_false_interruption(resumed=False)
     assert quality.false_interruption_count == 0
@@ -338,14 +321,16 @@ def test_false_interruption_resumed_counts_and_logs() -> None:
 
     assert quality.false_interruption_count == 2
     assert recorder.with_key("false_interruption") == [
-        {"count": 1, "resumed": True},
-        {"count": 2, "resumed": True},
+        {"session_id": "sess-1", "count": 1, "resumed": True},
+        {"session_id": "sess-1", "count": 2, "resumed": True},
     ]
 
 
 def test_barge_in_response_measures_onset_to_agent_stop() -> None:
     recorder = RecordingLogger()
-    quality = InteractionQualityCollector(logger=recorder)
+    quality = InteractionQualityCollector(
+        session_id="sess-1", logger=recorder
+    )
     quality.on_barge_in_onset(10.0)
     quality.on_agent_stopped_speaking(10.18)
 
@@ -355,7 +340,7 @@ def test_barge_in_response_measures_onset_to_agent_stop() -> None:
     assert quality.barge_in_count == 1
     assert quality.response_samples_ms == (pytest.approx(180.0),)
     assert recorder.with_key("barge_in_response") == [
-        {"count": 1, "response_ms": 180.0}
+        {"session_id": "sess-1", "count": 1, "response_ms": 180.0}
     ]
 
 
@@ -371,7 +356,9 @@ def test_barge_in_response_falls_back_to_commit_time_without_stop_event() -> Non
 
 def test_barge_in_without_onset_has_no_response_sample() -> None:
     recorder = RecordingLogger()
-    quality = InteractionQualityCollector(logger=recorder)
+    quality = InteractionQualityCollector(
+        session_id="sess-1", logger=recorder
+    )
 
     response_ms = quality.on_barge_in_committed(now=10.0)
 
@@ -379,7 +366,7 @@ def test_barge_in_without_onset_has_no_response_sample() -> None:
     assert quality.barge_in_count == 1
     assert quality.response_samples_ms == ()
     assert recorder.with_key("barge_in_response") == [
-        {"count": 1, "response_ms": None}
+        {"session_id": "sess-1", "count": 1, "response_ms": None}
     ]
 
 
@@ -401,6 +388,107 @@ def test_negative_stop_delta_clamps_to_zero() -> None:
     response_ms = quality.on_barge_in_committed(now=2.0)
 
     assert response_ms == pytest.approx(0.0)
+
+
+# --- gateway startup tracker ----------------------------------------------
+
+
+class SequenceClock:
+    """A perf-counter-style clock returning queued values, repeating the last."""
+
+    def __init__(self, *values: float) -> None:
+        self._values = list(values)
+
+    def __call__(self) -> float:
+        if len(self._values) > 1:
+            return self._values.pop(0)
+        return self._values[0]
+
+
+def _collector_with_client_span() -> tuple[
+    StartupChainCollector, RecordingLogger
+]:
+    recorder = RecordingLogger()
+    collector = StartupChainCollector(session_id="sess-1", logger=recorder)
+    collector.record_client_telemetry(
+        ClientTelemetry(spans=(TelemetrySpan("client.page_load", 50.0),))
+    )
+    return collector, recorder
+
+
+def test_startup_tracker_waits_for_the_greeting_first_frame() -> None:
+    collector, recorder = _collector_with_client_span()
+    clock = SequenceClock(0.0, 1.0, 1.0, 1.3)
+    tracker = GatewayStartupTracker(
+        collector, greeting_expected=True, clock=clock
+    )
+
+    tracker.on_session_ready()
+    assert recorder.with_key("startup_chain") == []
+
+    tracker.on_agent_speaking()
+
+    chains = recorder.with_key("startup_chain")
+    assert len(chains) == 1
+    chain = chains[0]
+    assert chain["complete"] is True
+    assert chain["spans"] == [
+        {"name": "client.page_load", "duration_ms": 50.0, "source": "client"},
+        {
+            "name": "gateway.session_start",
+            "duration_ms": 1000.0,
+            "source": "gateway",
+        },
+        {
+            "name": "gateway.greeting_first_frame",
+            "duration_ms": 300.0,
+            "source": "gateway",
+        },
+    ]
+
+
+def test_startup_tracker_completes_without_a_greeting() -> None:
+    collector, recorder = _collector_with_client_span()
+    clock = SequenceClock(0.0, 0.5)
+    tracker = GatewayStartupTracker(
+        collector, greeting_expected=False, clock=clock
+    )
+
+    tracker.on_session_ready()
+    tracker.on_agent_speaking()
+
+    chains = recorder.with_key("startup_chain")
+    assert len(chains) == 1
+    assert [span["name"] for span in chains[0]["spans"]] == [
+        "client.page_load",
+        "gateway.session_start",
+    ]
+    assert chains[0]["spans"][1]["duration_ms"] == 500.0
+    assert chains[0]["complete"] is True
+
+
+def test_startup_tracker_leaves_the_chain_incomplete_if_greeting_never_starts() -> (
+    None
+):
+    collector, recorder = _collector_with_client_span()
+    tracker = GatewayStartupTracker(
+        collector,
+        greeting_expected=True,
+        clock=SequenceClock(0.0, 1.0, 1.0),
+    )
+
+    tracker.on_session_ready()
+    assert recorder.with_key("startup_chain") == []
+
+    collector.finish()
+
+    chains = recorder.with_key("startup_chain")
+    assert len(chains) == 1
+    assert chains[0]["complete"] is False
+    assert [span["name"] for span in chains[0]["spans"]] == [
+        "client.page_load",
+        "gateway.session_start",
+    ]
 
 
 # --- gateway integration at the seam --------------------------------------
@@ -428,8 +516,6 @@ def _user_state(old: str, new: str, *, at: float) -> UserStateChangedEvent:
 
 
 def _commit_turn(agent: GatewayAgent, transcript: str = "cat") -> None:
-    import asyncio
-
     message = llm.ChatMessage(role="user", content=[transcript])
     asyncio.run(agent.on_user_turn_completed(llm.ChatContext.empty(), message))
 
@@ -552,4 +638,3 @@ def test_malformed_telemetry_is_ignored_without_breaking_the_agent() -> None:
     agent.on_parent_data("not json")
 
     assert telemetry.emitted is False
-    assert isinstance(profile, InteractionQualityAware)
