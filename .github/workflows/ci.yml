@@ -23,6 +23,8 @@ jobs:
             echo "local-only files are tracked (brand/ or .env); see docs/BRAND.md"
             exit 1
           fi
+      - name: Check ADR numbers
+        run: scripts/check-adrs.sh
       - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python-version }}

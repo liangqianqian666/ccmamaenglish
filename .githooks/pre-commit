@@ -6,6 +6,7 @@ if git diff --cached --name-only --diff-filter=ACMR | grep -qE '^(brand/|\.env$)
   echo "refusing to commit local-only files (brand/ or .env); see docs/BRAND.md" >&2
   exit 1
 fi
+scripts/check-adrs.sh
 if [ -x .venv/bin/pytest ]; then
   PYTEST=.venv/bin/pytest
   MYPY=.venv/bin/mypy
