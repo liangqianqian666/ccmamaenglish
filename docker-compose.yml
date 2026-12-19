@@ -1,0 +1,45 @@
+# Production compose for the ccmamaenglish gateway worker on the Beijing ECS.
+# Secrets stay in .env (chmod 600, never committed); see .env.example.
+name: ccmamaenglish-gateway
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
+services:
+  gateway:
+    build:
+      context: .
+      args:
+        PIP_INDEX_URL: ${PIP_INDEX_URL:-}
+        PIP_TRUSTED_HOST: ${PIP_TRUSTED_HOST:-}
+        APT_MIRROR: ${APT_MIRROR:-deb.debian.org}
+    image: ccmamaenglish-gateway:0.5.0
+    container_name: ccmama-gateway
+    restart: unless-stopped
+    init: true
+    # Host networking keeps WebRTC media to LiveKit Cloud free of Docker NAT
+    # issues and lets the worker reach ccmama-cloud on 127.0.0.1:8000.
+    network_mode: host
+    env_file:
+      - .env
+    environment:
+      # Container-side overrides; HOME/TMPDIR point at the writable tmpfs.
+      HOME: /tmp
+      TMPDIR: /tmp
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    healthcheck:
+      test: ["CMD", "python", "/usr/local/bin/cc-healthcheck"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 45s
+    logging: *default-logging

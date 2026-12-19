@@ -1089,7 +1089,13 @@ async def entrypoint(ctx: JobContext) -> None:
 def main() -> None:
     """Console entry point for ``cc-agent dev`` / ``cc-agent start``."""
     load_env_file()
-    cli.run_app(WorkerOptions(entrypoint_fnc=entrypoint))
+    cli.run_app(
+        WorkerOptions(
+            entrypoint_fnc=entrypoint,
+            # Local health endpoint only; bind loopback unless overridden.
+            host=env_value("CC_AGENT_HOST", "127.0.0.1"),
+        )
+    )
 
 
 if __name__ == "__main__":
