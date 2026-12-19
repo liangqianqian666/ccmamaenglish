@@ -13,7 +13,12 @@ samples/
 .DS_Store
 
 # Local agent tooling state (settings.local.json, worktrees), not committed.
-.claude/
+# Skills under .claude/skills/ are tracked so they travel with the repo.
+.claude/*
+!.claude/skills/
+
+# Parallel feature worktrees (scripts/new-worktree.sh), local only.
+.worktrees/
 
 # Internal planning notes, kept locally only.
 .scratch/
