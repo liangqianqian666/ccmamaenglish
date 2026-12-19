@@ -19,6 +19,7 @@
 
 ## 约定
 
+- 改 `web/h5/index.html` 前先读 `tests/test_h5_demo.py`：静默屏契约（无 `@keyframes` / `requestAnimationFrame` / `innerHTML`、静态文字白名单、`height:50vh`、id 与退出按钮写法）由它守护。
 - 网关只依赖 `profiles/base.py` 的 `AgentProfile` 契约，不 import 具体 Profile（`test_gateway_boundary.py` 守护）。
 - 测试只用假事件源 / 注入的时钟、sleep、speaker、publisher 驱动 seam，不碰真实 LiveKit、网络或等待。
 - 新 Profile 能力走可选 Protocol（`SessionCapAware` / `SessionIdentity` / `ParentReportAware` / `ParentCommandAware`），不并入 `AgentProfile`，保持 Stub/Echo 的 `isinstance` 兼容。

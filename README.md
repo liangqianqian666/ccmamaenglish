@@ -222,6 +222,12 @@ CC_H5_CERT=192.168.x.y.pem CC_H5_KEY=192.168.x.y-key.pem CC_H5_PORT=8443 \
   .venv/bin/python tools/h5_demo.py
 ```
 
+排障：本机 `8000` 常被其它服务占用（例如本地跑着 `ccmama-cloud`），此时给 H5 换端口：
+`CC_H5_PORT=8011 CC_H5_GATE=<口令> .venv/bin/python tools/h5_demo.py`，并把上面的隧道端口改成
+`8011`。`cloudflared` 返回 429 / `localtunnel` 不可用时，可用 SSH 反向隧道：
+`ssh -R 1:localhost:8011 srv.us`（输出 `https://<hash>.srv.us/` 直接用，无需密码；把端口换成
+实际端口）。验收结束记得关闭隧道、H5 服务与 agent worker。
+
 生成二维码（用系统相机扫码，**不要用微信扫**；若落进微信内置浏览器，用 `...` → 在 Safari/浏览器
 打开）：
 

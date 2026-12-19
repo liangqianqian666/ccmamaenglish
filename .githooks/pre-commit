@@ -1,6 +1,11 @@
 #!/bin/sh
 # Same checks as CI (.github/workflows/ci.yml), before every commit.
 set -e
+# brand/ sources and real credentials never enter the repo (see docs/BRAND.md).
+if git diff --cached --name-only --diff-filter=ACMR | grep -qE '^(brand/|\.env$)'; then
+  echo "refusing to commit local-only files (brand/ or .env); see docs/BRAND.md" >&2
+  exit 1
+fi
 if [ -x .venv/bin/pytest ]; then
   PYTEST=.venv/bin/pytest
   MYPY=.venv/bin/mypy
