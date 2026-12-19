@@ -17,10 +17,20 @@
 
 与 CI 相同。首次克隆启用 pre-commit hook：`git config core.hooksPath .githooks`。
 
-## 发布
+## 分支与发布
 
-- 版本号用 SemVer（`vX.Y.Z`；0.x 时新功能进次版本号）。tag 与 `pyproject.toml`、`src/ccmamaenglish/__init__.py` 的版本保持一致，CI 在推 tag 时校验。
-- 顺序：功能提交 → `chore(release): vX.Y.Z`（只改这两处版本号）→ `git tag -a vX.Y.Z` 打在发布提交上，写一句发布说明 → 代码和 tag 一起 push。
+三条线：`main` = 稳定/发布镜像（GitHub 默认分支，所有 tag 可达）；`integration/child-english-base` = 唯一开发/集成分支（版本号与 tag 的真相源）；`feat/<name>` = 短命功能分支（一功能一 worktree，合入即删）。`ticket/<NN>-<slug>` 是按 ticket 命名的功能分支；`prototype/<name>` 是一次性探索，永不合并。
+
+回合只有一条方向：**integration → main**，永不反向。
+
+- 功能回合：`feat/x` 开发完合入 `integration/child-english-base`，再删 worktree 与分支。
+- 发布回合（每次发版都做，别让 main 掉队）：
+  1. 在 integration 上：功能提交 → `chore(release): vX.Y.Z`（只改 `pyproject.toml` 与 `src/ccmamaenglish/__init__.py` 两处版本号）→ `git tag -a vX.Y.Z` 打在发布提交上，写一句发布说明。
+  2. `git checkout main && git merge --ff-only integration/child-english-base`
+  3. `git push origin main integration/child-english-base --tags`
+- 版本号用 SemVer（`vX.Y.Z`）；0.x 时新功能进次版本号（0.5 → 0.6），bugfix 进修订号（0.5.1）。CI `release-tag` 校验 tag 是 annotated 且等于 `v`+`pyproject` 版本；`tests/test_version.py` 守护两处版本号一致。
+
+前后端配合：网关后端与 H5 静默客户端（`web/h5/`）同仓同版本一起发；家长端/账号在私有仓 `ccmama-cloud` 独立发布。跨仓契约两处——room metadata 的 `child` 对象（向后兼容）、6 音色清单（ADR-0007，两仓各一份同步）。发版若动了这两处，发布说明要写明家长端需同步到的 commit。
 
 ## 并行开发（worktree）
 
