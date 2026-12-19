@@ -43,7 +43,7 @@ CSS 变量定义在 `web/h5/index.html` 的 `:root` 里（目前只有一个页�
 | --- | --- | --- |
 | `ccmama-logo-lockup-primary.png` | 1536×1536 | 奶油圆底主 logo：圆形徽章（CCmama 浅蓝围巾 + 橙色开衫、ABC/C 小气泡 + 黄色月牙）+ CCmama 字标。与其余角色图服装一致，当前 H5 派生物裁自这里 |
 | `ccmama-wordmark-crescent.png` | 1536×1536 | 纯字标 + 月牙（白底）。浅色背景页脚 / 文档用 |
-| `ccmama-logo-lockup-cream.png` | 1536×1536 | 奶油底完整 logo（暖底版本） |
+| `ccmama-logo-lockup-portrait.png` | 1536×1536 | 半身像 + 月牙光晕 + CCmama 字标（奶油底）。头像 / 简介卡 / 结束页 |
 | `ccmama-logo-lockup-cream-disc.png` | 1536×1536 | 奶油圆底上的徽章 + 字标（近白背景） |
 | `ccmama-character-mic-hi-abc.png` | 1536×1536 | 拿发光麦克风 + Hi / ABC 气泡，奶油圆底。对话主视觉 |
 | `ccmama-character-wave-hello.png` | 1536×1536 | 挥手打招呼（Hello 气泡、星星装饰）。开场 / 欢迎态 |
@@ -69,5 +69,5 @@ CSS 变量定义在 `web/h5/index.html` 的 `:root` 里（目前只有一个页�
 ### 来源与授权
 
 - 源图由 CCmama 作者用豆包生成，右下角的「豆包 AI 生成」水印已全部用局部平滑补全处理掉（含主 logo `ccmama-logo-lockup-primary.png`）。源图只放本地 `brand/`（gitignore），不进本开源仓库，仓库里只保留 `web/h5/assets/` 下已裁切、透明底的页面派生图。
-- 主对话页主 logo 使用与其余角色图一致的服装（浅蓝围巾 + 橙色开衫）；`ccmama-logo-lockup-cream.png` / `ccmama-logo-lockup-cream-disc.png` 仍是旧服装备选。
+- 主对话页主 logo 使用与其余角色图一致的服装（浅蓝围巾 + 橙色开衫）；`ccmama-logo-lockup-cream-disc.png` 是同款服装的另一版圆底徽章 + 字标备选。
 - 新增页面需要角色图时：从本地 `brand/` 选图 → 裁到只含需要的部分 → 去背景 / 透明化 → 按 2x 显示尺寸导出到该页面的 `assets/` → 在本文件登记一行。
