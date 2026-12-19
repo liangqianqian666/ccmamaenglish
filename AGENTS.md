@@ -22,17 +22,20 @@
 一个功能一个 worktree，各用独立分支和 `.venv`，互不干扰（Claude Code / Codex / 手动通用）：
 
 ```bash
-scripts/new-worktree.sh <name> [base-ref]   # 默认从 HEAD 切；功能分支传 integration/child-english-base
+scripts/new-worktree.sh <name> [base-ref]   # 默认从 integration/child-english-base 切（分支不存在则 HEAD）
 ```
 
 脚本建 `.worktrees/<name>` + 分支 `feat/<name>`，软链 `.env` 与 `brand/`，建独立 `.venv` 并装 `.[dev]`。
-Claude Code 里直接 `/sisi-newworktree <name>` 创建、`/sisi-rmworktree <name>` 清理（等价于跑脚本，默认从 `integration/child-english-base` 切）。
+Claude Code 里直接 `/sisi-newworktree <name>` 创建、`/sisi-rmworktree <name>` 清理。
 在该目录里起各自的 agent 会话；收尾 `git worktree remove .worktrees/<name>` + `git branch -d feat/<name>`。
-`.worktrees/` 与 `.claude/worktrees/` 都是本地忽略目录，不入库。
 
 ## 约定
+
+- 主检出可能被另一会话同时修改：提交只 `git add` 自己的明确路径（不 `git add -A`），提交前用 `git diff --cached --stat` 核对暂存内容。
 
 - 改 `web/h5/index.html` 前先读 `tests/test_h5_demo.py`：静默屏契约（无 `@keyframes` / `requestAnimationFrame` / `innerHTML`、静态文字白名单、`height:50vh`、id 与退出按钮写法）由它守护。
 - 网关只依赖 `profiles/base.py` 的 `AgentProfile` 契约，不 import 具体 Profile（`test_gateway_boundary.py` 守护）。
 - 测试只用假事件源 / 注入的时钟、sleep、speaker、publisher 驱动 seam，不碰真实 LiveKit、网络或等待。
 - 新 Profile 能力走可选 Protocol（`SessionCapAware` / `SessionIdentity` / `ParentReportAware` / `ParentCommandAware`），不并入 `AgentProfile`，保持 Stub/Echo 的 `isinstance` 兼容。
+- 加/改音色：网关 `profiles/child_english/voice_config.py` 与私有家长端仓 `ccmama-cloud` 的 `config.py` 各有一份 6 音色清单，两边同步（ADR-0007）。
+- 家长端页面与账号在私有仓 `ccmama-cloud`；会话上下文经 room metadata 的 `child` 对象传入网关。

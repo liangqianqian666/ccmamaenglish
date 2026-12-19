@@ -3,7 +3,7 @@
 #
 # 用法: scripts/new-worktree.sh <name> [base-ref]
 #   name      功能短名：worktree 在 .worktrees/<name>，分支为 feat/<name>
-#   base-ref  基点，默认 HEAD；功能分支请显式传 integration/child-english-base
+#   base-ref  基点，默认 integration/child-english-base（分支不存在时回退 HEAD）
 #
 # 做的事：建 worktree + 新分支；软链 .env 和 brand/（若主仓存在）；建独立 .venv
 # 并装 .[dev]；确保 pre-commit hook 已启用。收尾用:
@@ -16,10 +16,18 @@ if [ $# -lt 1 ] || [ -z "${1:-}" ]; then
 fi
 
 name=$1
-base=${2:-HEAD}
+base=${2:-}
 root=$(git rev-parse --show-toplevel)
 wt="$root/.worktrees/$name"
 branch="feat/$name"
+
+if [ -z "$base" ]; then
+  if git -C "$root" rev-parse --verify --quiet refs/heads/integration/child-english-base >/dev/null 2>&1; then
+    base=integration/child-english-base
+  else
+    base=HEAD
+  fi
+fi
 
 if [ -e "$wt" ]; then
   echo "error: $wt already exists" >&2

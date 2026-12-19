@@ -12,6 +12,6 @@ scripts/new-worktree.sh <name> [base-ref]
 ```
 
 - `<name>` 为空时先问用户功能短名，一个词即可。
-- `base-ref` 未给出时默认用 `integration/child-english-base`。
+- `base-ref` 可选，直接透传给脚本；不传时脚本默认 `integration/child-english-base`（分支不存在则 HEAD）。
 - 分支 `feat/<name>` 已存在导致失败时如实转告，不要私自换名。
 - 成功后只汇报 worktree 路径和下一步：在两个终端分别 `cd .worktrees/<name> && claude`（或 `codex`）。不要替用户切进去。
