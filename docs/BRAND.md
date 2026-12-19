@@ -37,11 +37,11 @@ CSS 变量定义在 `web/h5/index.html` 的 `:root` 里（目前只有一个页�
 
 ### 源图 `brand/`（本地目录，**已 gitignore，不入库**）
 
-原始生成图（1536×1536 或 2000×1125 / 1125×2000，右下角带「豆包 AI 生成」水印，**不要直接放进页面，也不要提交进仓库**）。`brand/` 只保存在本地；需要共享时放私有仓库或对象存储。命名规则：`ccmama-<类别>-<含义>.png`，类别取 `logo` / `wordmark` / `banner` / `poster` / `character` / `icon` / `sticker`。
+原始生成图（1536×1536、2000×2000、2000×1125 或 1125×2000，水印已去除；**不要直接放进页面，也不要提交进仓库**）。`brand/` 只保存在本地；需要共享时放私有仓库或对象存储。命名规则：`ccmama-<类别>-<含义>.png`，类别取 `logo` / `wordmark` / `banner` / `poster` / `character` / `icon` / `sticker`。
 
 | 文件 | 尺寸 | 内容与用途 |
 | --- | --- | --- |
-| `ccmama-logo-lockup-white.png` | 1536×1536 | 白底完整 logo：圆形徽章（CCmama 拿麦克风，A/B/C 小气泡 + 黄色月牙）+ CCmama 字标。主 logo 源图，当前 H5 派生物裁自这里 |
+| `ccmama-logo-lockup-white.png` | 2000×2000 | 白底完整 logo：圆形徽章（CCmama 戴浅蓝围巾 + 橙色开衫、拿麦克风，A/B/C 小气泡 + 黄色月牙）+ CCmama 字标。主 logo 源图（新服装版），当前 H5 派生物裁自这里 |
 | `ccmama-wordmark-crescent.png` | 1536×1536 | 纯字标 + 月牙（白底）。浅色背景页脚 / 文档用 |
 | `ccmama-logo-lockup-cream.png` | 1536×1536 | 奶油底完整 logo（暖底版本） |
 | `ccmama-logo-lockup-cream-disc.png` | 1536×1536 | 奶油圆底上的徽章 + 字标（近白背景） |
@@ -63,11 +63,11 @@ CSS 变量定义在 `web/h5/index.html` 的 `:root` 里（目前只有一个页�
 
 | 文件 | 尺寸 | 来源与用途 |
 | --- | --- | --- |
-| `ccmama-emblem.png` | 480×480 | 裁自 `brand/ccmama-logo-lockup-white.png` 的圆形徽章（去字标、去水印、透明底）。H5 主角头像 |
-| `ccmama-wordmark.png` | 320×67 | 裁自同图字标（去水印、透明底）。H5 顶栏 wordmark |
+| `ccmama-emblem.png` | 480×480 | 裁自 `brand/ccmama-logo-lockup-white.png` 的圆形徽章（去字标、透明底）。H5 主角头像 |
+| `ccmama-wordmark.png` | 320×61 | 裁自同图字标（透明底）。H5 顶栏 wordmark |
 
 ### 来源与授权
 
-- 15 张源图由 CCmama 作者用豆包生成，原图右下角有「豆包 AI 生成」水印；源图只放本地 `brand/`（gitignore），不进本开源仓库，仓库里只保留 `web/h5/assets/` 下已裁切、透明底、无水印的页面派生图。
-- 正式上线前建议用原生成工具重新导出无水印的透明 PNG，替换 `web/h5/assets/` 里的派生物（或在本地 `brand/` 里补一份无水印源图）。
+- 源图由 CCmama 作者用豆包生成，右下角的「豆包 AI 生成」水印已全部用局部平滑补全处理掉（含新服装版主 logo `ccmama-logo-lockup-white.png`）。源图只放本地 `brand/`（gitignore），不进本开源仓库，仓库里只保留 `web/h5/assets/` 下已裁切、透明底的页面派生图。
+- 主对话页当前主 logo 使用新服装版（浅蓝围巾 + 橙色开衫）；`brand/` 中其余角色姿态图仍是早期服装，若后续页面要用，可重新生成后再替换。
 - 新增页面需要角色图时：从本地 `brand/` 选图 → 裁到只含需要的部分 → 去背景 / 透明化 → 按 2x 显示尺寸导出到该页面的 `assets/` → 在本文件登记一行。
