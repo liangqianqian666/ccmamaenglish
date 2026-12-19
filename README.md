@@ -298,9 +298,11 @@ tools/
   demo_evidence.py     # 票 13：合成证据 + 家长报告（非 live，不测延迟）
 docs/
   DEMO.md              # 票 13：5 分钟录制操作手册
+  BRAND.md             # 品牌色板、logo 与人物素材规范
   demo-captions.srt    # 票 13：字幕模板
   examples/            # 票 13：明确标注 synthetic 的样例报告
-web/h5/index.html      # 票 12：单文件静默屏孩子端
+web/h5/index.html      # 票 12：静默屏孩子端页面
+web/h5/assets/         # 页面用品牌图（emblem / wordmark，透明底）
 pyproject.toml
 .env.example
 samples/               # 本地生成，不进版本库

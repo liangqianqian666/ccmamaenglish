@@ -17,3 +17,7 @@ samples/
 
 # Internal planning notes, kept locally only.
 .scratch/
+
+# CCmama brand source sheets (large, watermarked): kept local only.
+# Only page-ready derivatives under web/h5/assets/ are tracked. See docs/BRAND.md.
+brand/

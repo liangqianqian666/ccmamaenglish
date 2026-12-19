@@ -1,0 +1,73 @@
+# CCmama 品牌资产
+
+孩子端 H5 与后续家长端 / 启动页 / 二维码页共用的视觉规范与素材。改界面、画新图、加页面前先看这里；不要在代码里散落新的色值或未命名的角色图。
+
+## 色彩
+
+CSS 变量定义在 `web/h5/index.html` 的 `:root` 里（目前只有一个页面；等出现第二个页面时再抽成共享 `brand.css`，不要提前抽象）。
+
+| 变量 | 色值 | 用途 |
+| --- | --- | --- |
+| `--navy` | `#133a73` | 主文字、描边（2–2.5px 实线）、logo 主色 |
+| `--navy-deep` | `#0f2f5e` | 主按钮硬投影 |
+| `--navy-shadow` | `rgba(19,58,115,.22)` | 卡片/气泡的浅硬投影 |
+| `--orange` | `#f5a65b` | 主按钮（开始/暂停大圆按钮、主 CTA） |
+| `--orange-deep` | `#e2873a` | 次要强调字（链接、装饰字） |
+| `--yellow` | `#fbe08a` | 月亮、难度圆点、CC 标签、进度条已填充 |
+| `--yellow-soft` | `#fff3c9` | CC 对话气泡底 |
+| `--sky` | `#a7c8f2` | 头发主色、孩子标签 |
+| `--sky-soft` | `#e3f0ff` | 孩子对话气泡底、退出聊天按钮 |
+| `--paper` | `#fffdf8` | 卡片 / 气泡底 |
+| `--cream-light` | `#fffaf0` | 下方对话 sheet 底 |
+| 奶油页面底 | `#fff4de`（渐变 `#fff0d3 → #fff4de → #fff8e8`） | 页面背景 |
+| 黑板色（仅图内使用） | `--teal: #1f4f63`、`--teal-deep: #163d4c`、粉笔字 `#fff3c4` | 黑板场景图与未来课堂向界面 |
+
+深蓝描边是这套形象的核心识别，不要改用黑/灰描边；角色图自带描边，界面控件用 CSS 描边与之匹配。
+
+## 形状与排版
+
+- 字体：圆体优先 `ui-rounded, "SF Pro Rounded", "PingFang SC", "Hiragino Sans GB", system-ui, sans-serif`。
+- 描边：2px（小药丸）/ 2.5px（气泡、sheet 上沿）/ 4px（大圆按钮）。
+- 圆角：药丸 999px；气泡 16–22px；卡片 / 面板 22–26px。
+- 投影：贴纸风硬投影（`0 3px 0 var(--navy-shadow)`；主按钮 `0 7px 0 var(--navy-deep)`），不用柔和弥散大阴影。
+- 动效：孩子屏是「静默屏」（见 `DESIGN_PRINCIPLES.md`），空闲页面不做动画，不用 `@keyframes` / `requestAnimationFrame`；其他页面可以加动效，但不改角色比例和配色。
+- 文案：孩子听到的角色叫 **CC**；品牌 / 应用名 **CCmama**；家长监督控件沿用 `web/h5/index.html` 里的既有叫法（当前难度、难度−、难度＋、退出聊天、隐藏文本 / 显示文本）。
+
+## 素材目录
+
+### 源图 `brand/`（本地目录，**已 gitignore，不入库**）
+
+原始生成图（1536×1536 或 2000×1125 / 1125×2000，右下角带「豆包 AI 生成」水印，**不要直接放进页面，也不要提交进仓库**）。`brand/` 只保存在本地；需要共享时放私有仓库或对象存储。命名规则：`ccmama-<类别>-<含义>.png`，类别取 `logo` / `wordmark` / `banner` / `poster` / `character` / `icon` / `sticker`。
+
+| 文件 | 尺寸 | 内容与用途 |
+| --- | --- | --- |
+| `ccmama-logo-lockup-white.png` | 1536×1536 | 白底完整 logo：圆形徽章（CCmama 拿麦克风，A/B/C 小气泡 + 黄色月牙）+ CCmama 字标。主 logo 源图，当前 H5 派生物裁自这里 |
+| `ccmama-wordmark-crescent.png` | 1536×1536 | 纯字标 + 月牙（白底）。浅色背景页脚 / 文档用 |
+| `ccmama-logo-lockup-cream.png` | 1536×1536 | 奶油底完整 logo（暖底版本） |
+| `ccmama-logo-lockup-cream-disc.png` | 1536×1536 | 奶油圆底上的徽章 + 字标（近白背景） |
+| `ccmama-character-mic-hi-abc.png` | 1536×1536 | 拿发光麦克风 + Hi / ABC 气泡，奶油圆底。对话主视觉 |
+| `ccmama-character-wave-hello.png` | 1536×1536 | 挥手打招呼（Hello 气泡、星星装饰）。开场 / 欢迎态 |
+| `ccmama-character-thinking-ab-card.png` | 1536×1536 | 托腮思考 + AB 卡片 + 灯泡问号气泡。思考 / 等待态 |
+| `ccmama-character-thumbs-up-great.png` | 1536×1536 | 竖大拇指 + Great 气泡 + 爱心星星。表扬 / 完成态 |
+| `ccmama-character-reading-tablet.png` | 1536×1536 | 闭眼微笑捧着星空平板 + 月牙星星 + 字标。睡前 / 安静 / 结束态 |
+| `ccmama-character-turnaround-sheet.png` | 2000×1125 | 角色三视图（正面 / 侧面 / 背面）。做新姿态或动画时的参考 |
+| `ccmama-sticker-sheet-poses.png` | 1536×1536 | 2×2 贴纸（Hello 挥手 / Great 托腮 / 双手张开 / 麦克风 ABC），白色贴纸描边。贴纸 / 表情 / 成就图标 |
+| `ccmama-icon-set-sheet.png` | 1536×1536 | 9 枚圆形功能图标（头像、月亮麦克风、头像麦克风、CC 字标、头像徽章、麦克风 + CC、头像、ABC 气泡、星星 + 手掌）。做按钮 / 功能入口时从这里裁 |
+| `ccmama-banner-hi-abc.png` | 2000×1125 | 16:9 场景横幅：CCmama 拿麦克风，左右 Hi / ABC 气泡，橙色圆角画框。启动页 / 顶部场景 |
+| `ccmama-banner-chalkboard-abc.png` | 2000×1125 | 16:9 场景：CCmama 指着写有 ABC 的黑板。课堂 / 教学模式 |
+| `ccmama-poster-moon-mic.png` | 1125×2000 | 竖版海报：月牙 + 气泡 + 半身像 + 字标。启动页 / 分享图 |
+
+### 页面派生图 `web/h5/assets/`
+
+页面只引用这里裁好、透明底、2x 大小的派生图；不要把 `brand/` 源图直接挂进页面。
+
+| 文件 | 尺寸 | 来源与用途 |
+| --- | --- | --- |
+| `ccmama-emblem.png` | 480×480 | 裁自 `brand/ccmama-logo-lockup-white.png` 的圆形徽章（去字标、去水印、透明底）。H5 主角头像 |
+| `ccmama-wordmark.png` | 320×67 | 裁自同图字标（去水印、透明底）。H5 顶栏 wordmark |
+
+### 来源与授权
+
+- 15 张源图由 CCmama 作者用豆包生成，原图右下角有「豆包 AI 生成」水印；源图只放本地 `brand/`（gitignore），不进本开源仓库，仓库里只保留 `web/h5/assets/` 下已裁切、透明底、无水印的页面派生图。
+- 正式上线前建议用原生成工具重新导出无水印的透明 PNG，替换 `web/h5/assets/` 里的派生物（或在本地 `brand/` 里补一份无水印源图）。
+- 新增页面需要角色图时：从本地 `brand/` 选图 → 裁到只含需要的部分 → 去背景 / 透明化 → 按 2x 显示尺寸导出到该页面的 `assets/` → 在本文件登记一行。

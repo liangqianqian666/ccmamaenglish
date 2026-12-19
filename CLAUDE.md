@@ -6,6 +6,7 @@
 - 领域词表（代码与测试命名用它） → `GLOSSARY.md`
 - 产品与工程原则 → `DESIGN_PRINCIPLES.md`
 - 已定决策 → `docs/adr/` ｜ 规格 → `specs/` ｜ Demo 手册 → `docs/DEMO.md`
+- 品牌色板、logo 与人物素材 → `docs/BRAND.md`（源图在本地 `brand/`，已 gitignore，不入库）
 
 ## 检查
 
