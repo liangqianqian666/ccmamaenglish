@@ -35,7 +35,7 @@
   #topbar #exit-chat{background:var(--sky-soft)}
   #stage{position:relative;z-index:1;flex:1 1 auto;min-height:0;display:flex;flex-direction:column;
        align-items:center;justify-content:center;gap:8px;padding:2px 18px 10px}
-  .mascot-wrap{position:relative;width:clamp(60px,min(38vmin,12.5vh),190px)}
+  .mascot-wrap{position:relative;width:clamp(60px,min(38vmin,16vh),210px)}
   .mascot{position:relative;z-index:1;width:100%;height:auto;display:block;
        filter:drop-shadow(0 5px 0 rgba(19,58,115,.14))}
   .moon{position:absolute;z-index:0;width:48%;height:auto;left:-19%;top:4%}
@@ -47,7 +47,7 @@
   .chip.hi::before{content:"Hi"}
   .chip.abc{bottom:15%;right:-5%;transform:rotate(7deg)}
   .chip.abc::before{content:"ABC"}
-  #btn{width:clamp(56px,min(24vmin,9.5vh),120px);aspect-ratio:1;padding:0;border:4px solid var(--navy);
+  #btn{width:clamp(60px,min(26vmin,11vh),132px);aspect-ratio:1;padding:0;border:4px solid var(--navy);
        border-radius:50%;background:linear-gradient(160deg,#f9b877,var(--orange));color:#fff;
        box-shadow:0 7px 0 var(--navy-deep),0 14px 26px rgba(19,58,115,.2);
        display:grid;place-items:center;cursor:pointer}
@@ -57,16 +57,6 @@
   #btn .pause{display:none}
   #btn[data-state="playing"] .play{display:none}
   #btn[data-state="playing"] .pause{display:block}
-  /* Latest line as a speech bubble; filled by JS, hidden while idle. */
-  .current-line{max-width:min(94%,440px);display:flex;gap:8px;align-items:flex-start;text-align:left;
-       background:var(--paper);border:2.5px solid var(--navy);border-radius:22px;padding:7px 12px;
-       font-size:clamp(13px,3.8vw,17px);font-weight:800;line-height:1.35;color:var(--navy);
-       box-shadow:0 4px 0 var(--navy-shadow);max-height:min(72px,10.5vh);overflow:hidden}
-  .current-line[hidden]{display:none}
-  .who-chip{flex:none;font-size:11px;font-weight:900;padding:2px 8px;border-radius:999px;margin-top:2px;
-       background:var(--yellow);border:1.5px solid var(--navy);color:var(--navy)}
-  .current-line.child .who-chip{background:var(--sky)}
-  .current-text{word-break:break-word}
   /* Lower half: speech-bubble transcript sheet, visible by default. */
   #transcript-area{position:relative;z-index:2;flex:none;height:50vh;display:flex;
        flex-direction:column;gap:8px;padding:10px 14px max(12px,env(safe-area-inset-bottom));
@@ -130,7 +120,6 @@
       <rect x="57" y="22" width="15" height="56" rx="5" fill="currentColor"/>
     </svg>
   </button>
-  <div id="current-line" class="current-line" hidden></div>
 </main>
 
 <section id="transcript-area">
@@ -163,13 +152,11 @@
   const exitChat = document.getElementById('exit-chat');
   const transcriptArea = document.getElementById('transcript-area');
   const transcriptEl = document.getElementById('transcript');
-  const currentLine = document.getElementById('current-line');
   const toggleTranscript = document.getElementById('toggle-transcript');
   const encoder = new TextEncoder();
   const CHILD_NAME_KEY = 'ccmama.child_name';
   let autoScroll = true;
   let exitRequested = false;
-  let currentTurn = null;
   // Label shown for the child's lines: "User" until a child name arrives from
   // the session context (child_name message); the name is cached locally so
   // the next session shows it right away.
@@ -188,7 +175,6 @@
     for (const who of transcriptEl.querySelectorAll('.line.child .who')) {
       who.textContent = childLabel;
     }
-    renderCurrentLine();
   }
 
   // 退出聊天 goes back to the previous page (the parent app). Without a
@@ -243,26 +229,14 @@
     toggleTranscript.setAttribute('aria-pressed', 'true');
     autoScroll = true;
     exitRequested = false;
-    currentTurn = null;
-    currentLine.replaceChildren();
-    currentLine.className = 'current-line';
-    currentLine.hidden = true;
     levelEl.textContent = '-';
     levelStars.textContent = '';
     levelDown.disabled = false;
     levelUp.disabled = false;
   }
 
-  // The newest line is shown as the big speech bubble; earlier lines move
-  // into the scrolling transcript sheet.
   function appendTranscriptLine(role, text) {
     if (typeof text !== 'string' || !text) return;
-    if (currentTurn) appendTranscriptBubble(currentTurn.role, currentTurn.text);
-    currentTurn = { role, text };
-    renderCurrentLine();
-  }
-
-  function appendTranscriptBubble(role, text) {
     const line = document.createElement('div');
     line.className = 'line ' + role;
     const who = document.createElement('span');
@@ -274,25 +248,6 @@
     line.append(who, body);
     transcriptEl.appendChild(line);
     if (autoScroll) transcriptEl.scrollTop = transcriptEl.scrollHeight;
-  }
-
-  function renderCurrentLine() {
-    currentLine.replaceChildren();
-    currentLine.className = 'current-line';
-    // 隐藏文本 hides all transcript text, including the current bubble.
-    if (!currentTurn || transcriptEl.hidden) {
-      currentLine.hidden = true;
-      return;
-    }
-    currentLine.className = 'current-line ' + currentTurn.role;
-    const who = document.createElement('span');
-    who.className = 'who-chip';
-    who.textContent = currentTurn.role === 'child' ? childLabel : 'CC';
-    const body = document.createElement('span');
-    body.className = 'current-text';
-    body.textContent = currentTurn.text;
-    currentLine.append(who, body);
-    currentLine.hidden = false;
   }
 
   function handleParentMessage(msg) {
@@ -335,7 +290,6 @@
     transcriptArea.classList.toggle('collapsed', !show);
     toggleTranscript.textContent = show ? '隐藏文本' : '显示文本';
     toggleTranscript.setAttribute('aria-pressed', show ? 'true' : 'false');
-    renderCurrentLine();
     if (show) {
       autoScroll = true;
       transcriptEl.scrollTop = transcriptEl.scrollHeight;

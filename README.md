@@ -187,7 +187,7 @@ AGENT_PROFILE=ccmamaenglish.profiles.echo:EchoProfile
 
 - `web/h5/index.html`：单页 H5，CCmama 品牌风格（奶油底 + 深蓝 `#133a73` 描边 + 橙色大圆按钮）：
   顶部 wordmark + 难度/退出药丸、圆形徽章人物头像与 `Hi` / `ABC` 装饰气泡、大号开始/暂停按钮、
-  最新一句对话气泡和下方气泡记录。DOM 中没有任何对话、字幕或转写文字（对话由数据通道消息经
+  下方气泡记录（每一句直接进入转写区）。DOM 中没有任何对话、字幕或转写文字（对话由数据通道消息经
   `textContent` 写入）；启动时的状态只用按钮图标与 `aria-label` 表达，错误只写 console。页面
   保持静止（无动画 / `requestAnimationFrame`）。本地品牌图：`web/h5/assets/ccmama-emblem.png`
   与 `ccmama-wordmark.png`（从品牌资产图裁切、透明底、无水印）；唯一的第三方依赖是固定版本的
