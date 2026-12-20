@@ -253,16 +253,15 @@ class InteractionQualityCollector:
             extra={"false_interruption": fields},
         )
 
-    def on_barge_in_committed(self, now: float) -> float | None:
-        """Confirm a real barge-in; returns its response time in ms, if known."""
-        if self._measured_stop_ms is not None:
-            response_ms: float | None = self._measured_stop_ms
-        elif self._onset_at is not None:
-            response_ms = round(
-                max(0.0, float(now) - self._onset_at) * 1000.0, 1
-            )
-        else:
-            response_ms = None
+    def on_barge_in_committed(self) -> float | None:
+        """Confirm a real barge-in; returns its response time in ms, if known.
+
+        Only the onset -> agent-stopped-speaking delta is a barge-in response
+        time. Without a stop event the commit time includes the child's whole
+        utterance and ASR/endpointing, so it is left unmeasured (``None``) and
+        does not feed the average.
+        """
+        response_ms: float | None = self._measured_stop_ms
         self._onset_at = None
         self._measured_stop_ms = None
         self._barge_ins += 1

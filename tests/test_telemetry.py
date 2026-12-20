@@ -334,7 +334,7 @@ def test_barge_in_response_measures_onset_to_agent_stop() -> None:
     quality.on_barge_in_onset(10.0)
     quality.on_agent_stopped_speaking(10.18)
 
-    response_ms = quality.on_barge_in_committed(now=12.0)
+    response_ms = quality.on_barge_in_committed()
 
     assert response_ms == pytest.approx(180.0)
     assert quality.barge_in_count == 1
@@ -344,14 +344,21 @@ def test_barge_in_response_measures_onset_to_agent_stop() -> None:
     ]
 
 
-def test_barge_in_response_falls_back_to_commit_time_without_stop_event() -> None:
-    quality = InteractionQualityCollector(logger=RecordingLogger())
+def test_barge_in_without_a_stop_event_records_no_response_sample() -> None:
+    recorder = RecordingLogger()
+    quality = InteractionQualityCollector(
+        session_id="sess-1", logger=recorder
+    )
     quality.on_barge_in_onset(10.0)
 
-    response_ms = quality.on_barge_in_committed(now=10.4)
+    response_ms = quality.on_barge_in_committed()
 
-    assert response_ms == pytest.approx(400.0)
-    assert quality.response_samples_ms == (pytest.approx(400.0),)
+    assert response_ms is None
+    assert quality.barge_in_count == 1
+    assert quality.response_samples_ms == ()
+    assert recorder.with_key("barge_in_response") == [
+        {"session_id": "sess-1", "count": 1, "response_ms": None}
+    ]
 
 
 def test_barge_in_without_onset_has_no_response_sample() -> None:
@@ -360,7 +367,7 @@ def test_barge_in_without_onset_has_no_response_sample() -> None:
         session_id="sess-1", logger=recorder
     )
 
-    response_ms = quality.on_barge_in_committed(now=10.0)
+    response_ms = quality.on_barge_in_committed()
 
     assert response_ms is None
     assert quality.barge_in_count == 1
@@ -377,7 +384,7 @@ def test_false_interruption_discards_the_pending_barge_in_onset() -> None:
 
     quality.on_false_interruption(resumed=True)
 
-    assert quality.on_barge_in_committed(now=5.0) is None
+    assert quality.on_barge_in_committed() is None
 
 
 def test_negative_stop_delta_clamps_to_zero() -> None:
@@ -385,7 +392,7 @@ def test_negative_stop_delta_clamps_to_zero() -> None:
     quality.on_barge_in_onset(2.0)
     quality.on_agent_stopped_speaking(1.9)
 
-    response_ms = quality.on_barge_in_committed(now=2.0)
+    response_ms = quality.on_barge_in_committed()
 
     assert response_ms == pytest.approx(0.0)
 
@@ -550,7 +557,7 @@ def test_gateway_measures_barge_in_response_to_agent_stop() -> None:
     assert report["metrics"]["avg_barge_in_response_ms"] == 120
 
 
-def test_gateway_barge_in_response_falls_back_to_the_commit_time() -> None:
+def test_gateway_barge_in_without_stop_event_does_not_inflate_the_average() -> None:
     profile = ChildEnglishProfile(
         initial_level_override=2, clock=lambda: 10.3
     )
@@ -559,7 +566,11 @@ def test_gateway_barge_in_response_falls_back_to_the_commit_time() -> None:
     agent.on_user_state_changed(_user_state("listening", "speaking", at=10.0))
     _commit_turn(agent, "cat")
 
-    assert profile.barge_in_response_samples == (pytest.approx(300.0),)
+    assert profile.barge_in_count == 1
+    assert profile.barge_in_response_samples == ()
+    report = profile.build_parent_report()
+    assert report["metrics"]["barge_in_count"] == 1
+    assert report["metrics"]["avg_barge_in_response_ms"] == 0
 
 
 def test_gateway_ignores_agent_state_changes_without_a_barge_in_onset() -> None:

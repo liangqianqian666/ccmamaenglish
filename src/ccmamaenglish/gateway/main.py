@@ -425,7 +425,7 @@ class GatewayAgent(Agent):
         """
         if self._barge_in_pending:
             self._barge_in_pending = False
-            response_ms = self._quality.on_barge_in_committed(self._clock())
+            response_ms = self._quality.on_barge_in_committed()
             self._profile.on_barge_in()
             if response_ms is not None and isinstance(
                 self._profile, InteractionQualityAware

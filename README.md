@@ -195,7 +195,8 @@ AGENT_PROFILE=ccmamaenglish.profiles.echo:EchoProfile
   `source`）。启动预算先量后定，不设拍脑袋阈值。
 - **打断自然度**：`agent_false_interruption.resumed=True` 计一次 False Interruption
   （日志 `false interruption`）；真打断在 `on_barge_in` 提交时记录从孩子开口到 AI 停止说话的
-  响应时间（日志 `barge-in response`）。两项都进入家长报告 `metrics`：
+  响应时间（日志 `barge-in response`；仅在观测到 agent 停声事件时计入，未观测到则不进入均值）。
+  两项都进入家长报告 `metrics`：
   `false_interruption_count`、`barge_in_count`、`avg_barge_in_response_ms`。
 
 ## H5 孩子端（静默屏 Demo）
