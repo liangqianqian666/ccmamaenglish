@@ -40,6 +40,7 @@ from livekit.agents import (
 )
 from livekit.agents import stt as agents_stt
 from livekit.agents import tts as agents_tts
+from livekit.agents import vad as agents_vad
 from livekit.agents.metrics.usage import AgentSessionUsage
 from livekit.agents.voice import ConversationItemAddedEvent
 from livekit.agents.voice.events import (
@@ -150,6 +151,15 @@ warmup would only block the child's first chance to barge in.
 # logs. Keep them as constants so on-device tuning does not hunt wiring code.
 ENDPOINTING_MIN_DELAY = 0.3
 """Seconds of silence after speech before the child's turn is declared done."""
+VAD_MIN_SILENCE_DURATION = 0.3
+"""Silero VAD silence before it emits END_OF_SPEECH.
+
+This, not ``ENDPOINTING_MIN_DELAY``, is the real "did the child finish?" gate:
+Silero defaults to 0.55 s of silence before ending a speech chunk, and the
+``end_of_turn_delay`` metric showed a fixed ~577 ms floor from it. Tightening
+it to 0.3 s is the main latency lever; watch the ADR-0008 False Interruption
+signal for over-eager end-of-turn while calibrating.
+"""
 ASR_MAX_SENTENCE_SILENCE_MS = 300
 """Paraformer end-of-sentence silence before it emits the final transcript."""
 PREEMPTIVE_MAX_RETRIES = 3
@@ -1059,6 +1069,21 @@ def _make_stt(http_session: aiohttp.ClientSession) -> agents_stt.STT:
     return aliyun.STT(**build_stt_options(), http_session=http_session)
 
 
+class VadOptions(TypedDict):
+    """Keyword options passed to the Silero VAD plugin."""
+
+    min_silence_duration: float
+
+
+def build_vad_options() -> VadOptions:
+    """Return the Silero VAD keyword options (pure, directly testable)."""
+    return {"min_silence_duration": VAD_MIN_SILENCE_DURATION}
+
+
+def _make_vad() -> agents_vad.VAD:
+    return silero.VAD.load(**build_vad_options())
+
+
 def _make_llm() -> llm.LLM:
     return aliyun.LLM(model=env_value("LLM_MODEL", "qwen-plus"))
 
@@ -1153,7 +1178,7 @@ async def entrypoint(ctx: JobContext) -> None:
             stt=_make_stt(http_session),
             llm=llm_model,
             tts=engine_cache.get(instruction.voice),
-            vad=silero.VAD.load(),
+            vad=_make_vad(),
             aec_warmup_duration=AEC_WARMUP_DURATION,
             turn_handling=build_turn_handling(),
         )

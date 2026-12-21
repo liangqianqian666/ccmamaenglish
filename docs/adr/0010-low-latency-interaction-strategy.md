@@ -8,7 +8,7 @@ Accepted（2026-12-21）
 
 真机反馈开场白和回复「慢」：孩子说完一句话到听见 AI 回复要 1.2–1.8 秒（目标 < 800 ms），本地 demo 开场白还要白等约 1 秒。拆开看，回复路径上是几处串行等待叠加：
 
-- VAD 端点 `min_delay` 0.5 s + ASR `max_sentence_silence` 500 ms——「判断孩子说完」这段沉默是干等；
+- VAD 端点 `min_delay` 0.5 s + ASR `max_sentence_silence` 500 ms——「判断孩子说完」这段沉默是干等（真机量到：Silero VAD 的 `min_silence_duration` 默认 0.55 s 才是 ~577 ms `end_of_turn_delay` 的实际地板，比 `endpointing.min_delay` 更底层）；
 - LLM 首 token 0.2–0.5 s，TTS 首帧 0.3–1.1 s；
 - 网关的按句 guard 把回复攒成完整一句才交给 TTS，首句还要多等一会儿；
 - 难度检查历史上有「线上重写」的顾虑，但 ADR-0001 已定「Guard 只观测、不在线上改写」，`ChildEnglishProfile` 现在 `guard_mode=off`，难度只靠 prompt 的 Level Ceiling 引导。
@@ -18,7 +18,7 @@ Accepted（2026-12-21）
 ## Decision
 
 - **打开提前生成（含提前合成声音）**：`preemptive_generation` 启用并 `preemptive_tts=True`，把「判断说完」的沉默变成「边确认边想边合成」；保留 `max_retries`（3）与 `max_speech_duration`（10 s）上限，防止孩子停顿导致无节制生成。
-- **端点收紧**：`endpointing.min_delay` 0.5→约 0.3 s，ASR `max_sentence_silence` 500→约 300 ms。这是起点，真机用 ADR-0008 的 `turn latency` 校准，不拍脑袋定死。
+- **端点收紧**：`endpointing.min_delay` 0.5→约 0.3 s，Silero VAD `min_silence_duration` 0.55→约 0.3 s（真机发现这才是 `end_of_turn_delay` 的瓶颈），ASR `max_sentence_silence` 500→约 300 ms。这是起点，真机用 ADR-0008 的 `turn latency` 校准，不拍脑袋定死。
 - **首句流式**：回复第一句随词进 TTS，不再攒完整句；「防复读」只在句子边界之后、非首句生效，接受首句放弃「说前防复读」的极小风险。
 - **难度保持纯 prompt 控制**：不重写、不替换，`guard_mode=off` 现状不变。
 - **本地启动去空等**：房间元数据为空时不再白等约 1 秒。

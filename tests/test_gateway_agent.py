@@ -17,6 +17,7 @@ from ccmamaenglish.gateway.main import (
     TtsEngineCache,
     build_stt_options,
     build_turn_handling,
+    build_vad_options,
 )
 from ccmamaenglish.profiles.base import EventName, TurnInstruction, Voice
 from ccmamaenglish.profiles.stub import StubProfile
@@ -353,3 +354,10 @@ def test_stt_options_tighten_asr_sentence_silence() -> None:
     options = build_stt_options()
 
     assert options["max_sentence_silence"] == 300
+
+
+def test_vad_options_tighten_the_end_of_speech_silence() -> None:
+    options = build_vad_options()
+
+    # Silero's 0.55 s default is the fixed ~577 ms end-of-turn floor; tighten it.
+    assert options["min_silence_duration"] == 0.3

@@ -53,5 +53,9 @@
   在 `agent.tts_node` 里可镜像为 `assistant_transcript final=false`。
 - Aliyun STT 的 `max_sentence_silence` 默认 500 ms，网关收紧到 300 ms
   （`ASR_MAX_SENTENCE_SILENCE_MS`）。
+- Silero VAD 的 `min_silence_duration` 默认 **0.55 s**——它才是「判断孩子说完」
+  的 `end_of_turn_delay` 地板（真机量到 ~577 ms）。`endpointing.min_delay` 只是
+  VAD 触发 END_OF_SPEECH 之后的再等量，改它不如改 VAD。网关把
+  `min_silence_duration` 收到 0.3 s（`VAD_MIN_SILENCE_DURATION`）。
 - 查框架行为优先 `inspect.signature` / `grep -n` 定位到具体方法再读，避免整文件
   dump 源码挤占上下文。
