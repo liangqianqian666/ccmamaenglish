@@ -461,6 +461,23 @@ def test_proactive_speech_is_published_without_feeding_the_report() -> None:
     assert profile.build_parent_report()["turns"] == []
 
 
+def test_proactive_goodbye_is_published_without_feeding_the_report() -> None:
+    publisher = RecordingPublisher()
+    speaker = Speaker()
+    profile = ChildEnglishProfile(initial_level_override=2)
+    agent = _agent(profile, publisher=publisher, speaker=speaker)
+
+    asyncio.run(agent.handle_parent_command(ParentCommand(kind=EXIT)))
+
+    goodbye = speaker.spoken[0]
+    assert {
+        "type": ASSISTANT_TRANSCRIPT,
+        "text": goodbye,
+        "final": True,
+    } in publisher.messages
+    assert profile.assistant_texts == ()
+
+
 def test_child_interim_transcript_lags_and_final_replaces_it() -> None:
     from livekit.agents.voice.events import UserInputTranscribedEvent
 

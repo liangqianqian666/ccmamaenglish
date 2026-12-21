@@ -262,7 +262,7 @@ def test_page_renders_streaming_transcript_messages_under_the_silent_screen_cont
 
     # Interim lines update in place; final lines freeze the line and start a new one.
     assert "msg.final !== false" in html
-    assert "line-text" in html
+    assert "activeTranscriptLines" in html
     # The rendering stays static and text-only (spec 0005 / silent-screen guard).
     assert "innerHTML" not in html
     assert "@keyframes" not in html

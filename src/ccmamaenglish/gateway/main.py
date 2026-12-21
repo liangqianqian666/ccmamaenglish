@@ -476,6 +476,10 @@ class GatewayAgent(Agent):
                 self._profile.record_barge_in_response(response_ms)
 
         transcript = (new_message.text_content or "").strip()
+        if not transcript:
+            # Fall back to the final ASR sentence if the turn committed with
+            # an empty chat message, so an interim line always gets frozen.
+            transcript = self._final_user_transcript
         if transcript:
             ended_at = self._silence.speech_ended_at
             if ended_at is None:
@@ -899,7 +903,7 @@ class GatewayAgent(Agent):
         level = self._instruction.level
         streamed: list[str] = []
 
-        async def observed() -> AsyncIterator[str]:
+        async def mirrored() -> AsyncIterator[str]:
             """Mirror the text fed to TTS into in-progress transcript lines."""
             async for chunk in guard.stream(text):
                 if chunk:
@@ -915,7 +919,7 @@ class GatewayAgent(Agent):
 
         try:
             async for frame in Agent.default.tts_node(
-                self, observed(), model_settings
+                self, mirrored(), model_settings
             ):
                 yield frame
         finally:
@@ -1062,7 +1066,8 @@ async def entrypoint(ctx: JobContext) -> None:
         logger.info(
             "room metadata at connect: %d bytes", len(ctx.room.metadata or "")
         )
-        # Room metadata can arrive slightly after connect; wait briefly for it.
+        # Cloud metadata is set with the room config (present at connect);
+        # local open-source mode has none, so this returns without idling.
         metadata_started = time.perf_counter()
         raw_metadata = await wait_for_room_metadata(ctx.room)
         gateway_spans.append(

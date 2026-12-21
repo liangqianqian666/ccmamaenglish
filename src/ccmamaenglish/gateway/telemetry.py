@@ -174,14 +174,6 @@ class WastedGenerationTracker:
         self._billed_completion_tokens = 0
 
     @property
-    def reply_generations(self) -> int:
-        return self._reply_generations
-
-    @property
-    def final_replies(self) -> int:
-        return self._final_replies
-
-    @property
     def wasted_count(self) -> int:
         return max(0, self._reply_generations - self._final_replies)
 

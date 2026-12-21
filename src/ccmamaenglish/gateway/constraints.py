@@ -467,12 +467,8 @@ class ConstraintGuard:
         spoken: set[str] = set()
         if self.mode == "strict":
             async for sentence in _iter_sentences(text):
-                guarded = await self.process_sentence(sentence)
-                key = _sentence_key(guarded.text)
-                if not key or key in spoken:
-                    continue
-                spoken.add(key)
-                yield guarded.text + " "
+                async for piece in self._guarded_piece(sentence, spoken):
+                    yield piece
             return
 
         buffer = ""
@@ -503,22 +499,27 @@ class ConstraintGuard:
                 buffer = buffer[boundary.end() :]
                 if not sentence:
                     continue
-                guarded = await self.process_sentence(sentence)
-                key = _sentence_key(guarded.text)
-                if not key or key in spoken:
-                    continue
-                spoken.add(key)
-                yield guarded.text + " "
+                async for piece in self._guarded_piece(sentence, spoken):
+                    yield piece
         remainder = buffer.strip()
         if remainder:
-            guarded = await self.process_sentence(remainder)
             if streaming_first:
                 # The single-sentence reply was already streamed word by word.
+                await self.process_sentence(remainder)
                 return
-            key = _sentence_key(guarded.text)
-            if key and key not in spoken:
-                spoken.add(key)
-                yield guarded.text + " "
+            async for piece in self._guarded_piece(remainder, spoken):
+                yield piece
+
+    async def _guarded_piece(
+        self, sentence: str, spoken: set[str]
+    ) -> AsyncIterator[str]:
+        """Guard one sentence and yield it unless its text was already spoken."""
+        guarded = await self.process_sentence(sentence)
+        key = _sentence_key(guarded.text)
+        if not key or key in spoken:
+            return
+        spoken.add(key)
+        yield guarded.text + " "
 
     def log_summary(self, level: int) -> None:
         """Log per-turn rewrite count and latency for TTFT impact tracking."""

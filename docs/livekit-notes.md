@@ -26,10 +26,12 @@
 | `agent_state_changed` (`old_state="speaking"` → 非 speaking) | 打断/暂停时 agent 停止说话；barge-in 响应时间到此为止。 |
 | `on_user_turn_completed` | 该轮真正提交，此时才上报 `profile.on_barge_in()`。 |
 | `agent_false_interruption` (`resumed=True`) | 暂停的回复在 `false_interruption_timeout` 后恢复播放：噪声/假打断，计数作 False Interruption；`resumed=False` 不计数。 |
-| `speech_created` | `session.say()` / `generate_reply` 生成 SpeechHandle 时触发，早于首帧。 |
+| `speech_created` | `session.say()` / `generate_reply` 生成 SpeechHandle 时触发，早于首帧；`source="generate_reply"` 也包括提前生成的尝试（浪费统计据此计数）。 |
+| `user_input_transcribed` | ASR 中间/定稿文字（`is_final` 区分）；网关据此下发带词滞后的 `child_transcript final=false`，整轮在 `on_user_turn_completed` 下发 `final=true`。 |
 
 其它：
 
+- 房间元数据在云端随 token 的 room config 一起写入，重连时即可读到；本地模式为空时 `wait_for_room_metadata` 直接返回、不再空等（ADR-0010）。
 - `session.on(event, callback)` 同一事件可注册多个回调（内部按回调字典存）。
 - `interruption.mode="vad"` 且启用 pause 时，VAD 打断先把 agent 状态切到 `"listening"` 并暂停输出；
   仅当轮次提交才真正打断，否则超时恢复（`resumed=True`）。
