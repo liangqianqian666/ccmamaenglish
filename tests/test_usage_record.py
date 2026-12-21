@@ -28,7 +28,12 @@ from ccmamaenglish.profiles.base import (
     Voice,
 )
 from ccmamaenglish.profiles.child_english import ChildEnglishProfile
-from tests.support.fakes import FakeEngine
+from tests.support.fakes import (
+    EndRequester,
+    FakeEngine,
+    ManualSleep,
+    Speaker,
+)
 
 
 class FakeClock:
@@ -37,50 +42,6 @@ class FakeClock:
 
     def __call__(self) -> float:
         return self._times.pop(0)
-
-
-class Speaker:
-    def __init__(self) -> None:
-        self.spoken: list[str] = []
-
-    async def __call__(self, text: str) -> None:
-        self.spoken.append(text)
-
-
-class EndRequester:
-    def __init__(self) -> None:
-        self.calls = 0
-
-    async def __call__(self) -> None:
-        self.calls += 1
-
-
-class ManualSleep:
-    def __init__(self) -> None:
-        self._waiters: list[tuple[float, asyncio.Future[None]]] = []
-
-    async def __call__(self, delay: float) -> None:
-        loop = asyncio.get_running_loop()
-        future: asyncio.Future[None] = loop.create_future()
-        self._waiters.append((delay, future))
-        try:
-            await future
-        finally:
-            self._waiters = [
-                (value, waiter)
-                for value, waiter in self._waiters
-                if waiter is not future
-            ]
-
-    def pending(self) -> list[float]:
-        return [delay for delay, waiter in self._waiters if not waiter.done()]
-
-    def fire(self, delay: float) -> None:
-        for value, waiter in self._waiters:
-            if value == delay and not waiter.done():
-                waiter.set_result(None)
-                return
-        raise AssertionError(f"no pending sleep for {delay!r}")
 
 
 class ScriptedProfile:

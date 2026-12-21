@@ -23,7 +23,7 @@ from collections.abc import (
     Coroutine,
 )
 from dataclasses import replace
-from typing import Any
+from typing import Any, TypedDict
 
 import aiohttp
 from livekit import rtc
@@ -1001,13 +1001,25 @@ def finalize_closed_session(
             request_job_shutdown()
 
 
+class SttOptions(TypedDict):
+    """Keyword options passed to the Aliyun STT plugin."""
+
+    language: str
+    model: str
+    max_sentence_silence: int
+
+
+def build_stt_options() -> SttOptions:
+    """Return the Aliyun STT keyword options (pure, directly testable)."""
+    return {
+        "language": env_value("ASR_LANGUAGE", "en"),
+        "model": env_value("ASR_MODEL", "paraformer-realtime-v2"),
+        "max_sentence_silence": ASR_MAX_SENTENCE_SILENCE_MS,
+    }
+
+
 def _make_stt(http_session: aiohttp.ClientSession) -> agents_stt.STT:
-    return aliyun.STT(
-        language=env_value("ASR_LANGUAGE", "en"),
-        model=env_value("ASR_MODEL", "paraformer-realtime-v2"),
-        max_sentence_silence=ASR_MAX_SENTENCE_SILENCE_MS,
-        http_session=http_session,
-    )
+    return aliyun.STT(**build_stt_options(), http_session=http_session)
 
 
 def _make_llm() -> llm.LLM:

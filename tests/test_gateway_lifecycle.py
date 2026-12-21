@@ -23,7 +23,12 @@ from ccmamaenglish.profiles.base import (
 )
 from ccmamaenglish.profiles.child_english import ChildEnglishProfile
 from ccmamaenglish.profiles.stub import StubProfile
-from tests.support.fakes import FakeEngine
+from tests.support.fakes import (
+    EndRequester,
+    FakeEngine,
+    ManualSleep,
+    Speaker,
+)
 
 
 def _instruction(
@@ -88,56 +93,6 @@ class ScriptedProfile:
 
     def get_constraint_card(self, level: int) -> ConstraintCard:
         return ConstraintCard(("I see a [n].",), ("cat",), 6, 0.8)
-
-
-class Speaker:
-    def __init__(self) -> None:
-        self.spoken: list[str] = []
-
-    async def __call__(self, text: str) -> None:
-        self.spoken.append(text)
-
-
-class EndRequester:
-    def __init__(self) -> None:
-        self.calls = 0
-
-    async def __call__(self) -> None:
-        self.calls += 1
-
-
-class ManualSleep:
-    """An injectable sleep that only resolves when the test fires it."""
-
-    def __init__(self) -> None:
-        self._waiters: list[tuple[float, asyncio.Future[None]]] = []
-        self.delays: list[float] = []
-
-    async def __call__(self, delay: float) -> None:
-        loop = asyncio.get_running_loop()
-        future: asyncio.Future[None] = loop.create_future()
-        self.delays.append(delay)
-        self._waiters.append((delay, future))
-        try:
-            await future
-        finally:
-            self._waiters = [
-                (value, waiter)
-                for value, waiter in self._waiters
-                if waiter is not future
-            ]
-
-    def pending(self) -> list[float]:
-        return [delay for delay, waiter in self._waiters if not waiter.done()]
-
-    def fire(self, delay: float) -> None:
-        for value, waiter in self._waiters:
-            if value == delay and not waiter.done():
-                waiter.set_result(None)
-                return
-        raise AssertionError(
-            f"no pending sleep for {delay!r}; pending={self.pending()!r}"
-        )
 
 
 def _agent(

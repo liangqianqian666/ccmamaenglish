@@ -37,33 +37,12 @@ from ccmamaenglish.gateway.session_context import SessionContext
 from ccmamaenglish.profiles.base import ChildProfileInfo, TurnInstruction, Voice
 from ccmamaenglish.profiles.child_english import ChildEnglishProfile
 from ccmamaenglish.profiles.stub import StubProfile
-from tests.support.fakes import FakeEngine
-
-
-class RecordingPublisher:
-    """Captures every payload the gateway sends to the Parent Panel."""
-
-    def __init__(self) -> None:
-        self.messages: list[dict[str, object]] = []
-
-    def __call__(self, payload: dict[str, object]) -> None:
-        self.messages.append(payload)
-
-
-class Speaker:
-    def __init__(self) -> None:
-        self.spoken: list[str] = []
-
-    async def __call__(self, text: str) -> None:
-        self.spoken.append(text)
-
-
-class EndRequester:
-    def __init__(self) -> None:
-        self.calls = 0
-
-    async def __call__(self) -> None:
-        self.calls += 1
+from tests.support.fakes import (
+    EndRequester,
+    FakeEngine,
+    RecordingPublisher,
+    Speaker,
+)
 
 
 def _agent(
@@ -476,6 +455,36 @@ def test_proactive_goodbye_is_published_without_feeding_the_report() -> None:
         "final": True,
     } in publisher.messages
     assert profile.assistant_texts == ()
+
+
+def test_final_asr_sentence_freezes_interim_line_when_turn_text_is_empty() -> None:
+    from livekit.agents.voice.events import UserInputTranscribedEvent
+
+    publisher = RecordingPublisher()
+    profile = ChildEnglishProfile(initial_level_override=2)
+    agent = _agent(profile, publisher=publisher)
+
+    agent.on_user_input_transcribed(
+        UserInputTranscribedEvent(transcript="I see a cat", is_final=False)
+    )
+    agent.on_user_input_transcribed(
+        UserInputTranscribedEvent(transcript="I see a cat.", is_final=True)
+    )
+    asyncio.run(
+        agent.on_user_turn_completed(
+            llm.ChatContext.empty(), _user_message("")
+        )
+    )
+
+    child = [
+        message
+        for message in publisher.messages
+        if message["type"] == CHILD_TRANSCRIPT
+    ]
+    assert child == [
+        {"type": CHILD_TRANSCRIPT, "text": "I see", "final": False},
+        {"type": CHILD_TRANSCRIPT, "text": "I see a cat.", "final": True},
+    ]
 
 
 def test_child_interim_transcript_lags_and_final_replaces_it() -> None:

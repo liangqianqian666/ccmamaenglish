@@ -37,3 +37,21 @@
   仅当轮次提交才真正打断，否则超时恢复（`resumed=True`）。
 - `GatewayAgent.on_enter` 中 `await _say_proactive(...)` 在 `_publish_level` 之前，所以 `level`
   数据通道消息在问候播完后才发出。
+
+## 低延迟 / 提前生成（ADR-0010、spec 0005）
+
+- `TurnHandlingOptions["preemptive_generation"]` 字段：`enabled`、`preemptive_tts`
+  （默认 `False`）、`max_speech_duration`（默认 10 s）、`max_retries`（默认 3）；
+  `endpointing` 为 `{"mode": "fixed", "min_delay", "max_delay"}`（`min_delay` 默认 0.5 s）。
+- `SpeechCreatedEvent.source`：`"generate_reply"` 同时覆盖提前生成尝试与正式回复
+  （`session.say()` 为 `"say"`）。提前生成丢弃在框架里只有 OTel span 事件
+  `preemptive_generation_discarded`，没有干净的会话事件；浪费计数因此用
+  「`generate_reply` 次数 − 定稿 assistant 会话项」估算。
+- `user_input_transcribed` 事件带 `transcript` 与 `is_final`；网关据此做词滞后
+  下发，整轮在 `on_user_turn_completed` 才下发 `final=true`。
+- 会话项 `ChatMessage.interrupted` 标记被打断的 assistant 回复；喂给 TTS 的文字流
+  在 `agent.tts_node` 里可镜像为 `assistant_transcript final=false`。
+- Aliyun STT 的 `max_sentence_silence` 默认 500 ms，网关收紧到 300 ms
+  （`ASR_MAX_SENTENCE_SILENCE_MS`）。
+- 查框架行为优先 `inspect.signature` / `grep -n` 定位到具体方法再读，避免整文件
+  dump 源码挤占上下文。

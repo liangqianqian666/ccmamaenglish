@@ -6,7 +6,6 @@ import asyncio
 import time
 from collections.abc import AsyncIterator, Callable
 
-import pytest
 from livekit.agents import ModelSettings, llm
 from livekit.agents.voice.events import (
     AgentFalseInterruptionEvent,
@@ -16,7 +15,7 @@ from livekit.agents.voice.events import (
 from ccmamaenglish.gateway.main import (
     GatewayAgent,
     TtsEngineCache,
-    _make_stt,
+    build_stt_options,
     build_turn_handling,
 )
 from ccmamaenglish.profiles.base import EventName, TurnInstruction, Voice
@@ -350,11 +349,7 @@ def test_turn_handling_tightens_vad_endpointing_without_touching_barge_in() -> N
     assert handling["interruption"]["false_interruption_timeout"] == 2.0
 
 
-def test_stt_tightens_asr_sentence_silence(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setenv("DASHSCOPE_API_KEY", "test-key")
+def test_stt_options_tighten_asr_sentence_silence() -> None:
+    options = build_stt_options()
 
-    stt = _make_stt(None)  # type: ignore[arg-type]
-
-    assert stt._opts.max_sentence_silence == 300
+    assert options["max_sentence_silence"] == 300

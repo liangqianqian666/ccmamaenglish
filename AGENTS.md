@@ -6,7 +6,7 @@
 - 领域词表（代码与测试命名用它） → `GLOSSARY.md`
 - 产品与工程原则 → `DESIGN_PRINCIPLES.md`
 - 已定决策 → `docs/adr/` ｜ 规格 → `specs/` ｜ Demo 手册 → `docs/DEMO.md`
-- LiveKit Agents 生命周期/事件注意点 → `docs/livekit-notes.md`（改网关事件桥或启动链路前读）
+- LiveKit Agents 生命周期/事件/低延迟选项注意点 → `docs/livekit-notes.md`（改网关事件桥、启动链路或 turn handling 前读）
 - 品牌色板、logo 与人物素材 → `docs/BRAND.md`（源图在本地 `brand/`，已 gitignore，不入库）
 - 服务器部署、容器与回滚 → `deploy/README.md`
 - 上线统一 TODO（唯一真相源，私有仓） → `../ccmama-cloud/docs/TODO.md`
@@ -48,7 +48,7 @@
 
 - 改 `web/h5/index.html` 前先读 `tests/test_h5_demo.py`：静默屏契约（无 `@keyframes` / `requestAnimationFrame` / `innerHTML`、静态文字白名单、`height:50vh`、id 与退出按钮写法）由它守护。
 - 网关只依赖 `profiles/base.py` 的 `AgentProfile` 契约，不 import 具体 Profile（`test_gateway_boundary.py` 守护）。
-- 测试只用假事件源 / 注入的时钟、sleep、speaker、publisher 驱动 seam，不碰真实 LiveKit、网络或等待。共享假实现（`FakeEngine` / `RecordingLogger` / `FixedClock`）放 `tests/support/fakes.py`，不要在各测试文件重复定义。
+- 测试只用假事件源 / 注入的时钟、sleep、speaker、publisher 驱动 seam，不碰真实 LiveKit、网络或等待。共享假实现（`FakeEngine` / `RecordingLogger` / `FixedClock` / `Speaker` / `EndRequester` / `RecordingPublisher` / `ManualSleep`）放 `tests/support/fakes.py`，不要在各测试文件重复定义。
 - 新 Profile 能力走 `profiles/base.py` 的可选 Protocol（`*Aware` / `SessionIdentity`），不并入 `AgentProfile`，保持 Stub/Echo 的 `isinstance` 兼容；清单以 `profiles/base.py` 为准。
 - 加/改音色：网关 `profiles/child_english/voice_config.py` 与私有家长端仓 `ccmama-cloud` 的 `config.py` 各有一份 6 音色清单，两边同步（ADR-0007）。
 - 家长端页面与账号在私有仓 `ccmama-cloud`；会话上下文经 room metadata 的 `child` 对象传入网关。
