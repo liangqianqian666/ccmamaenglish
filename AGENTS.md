@@ -44,7 +44,7 @@
 
 ## 约定
 
-- 主检出可能被另一会话同时修改：提交只 `git add` 自己的明确路径（不 `git add -A`），提交前用 `git diff --cached --stat` 核对暂存内容。
+- 主检出可能被另一会话同时修改：提交只 `git add` 自己的明确路径（不 `git add -A`），提交前用 `git diff --cached --stat` 核对暂存内容；push 前用 `git log --oneline origin/<branch>..HEAD` 确认不会把另一个会话未推的提交一起推上去。
 
 - 改 `web/h5/index.html` 前先读 `tests/test_h5_demo.py`：静默屏契约（无 `@keyframes` / `requestAnimationFrame` / `innerHTML`、静态文字白名单、`height:50vh`、id 与退出按钮写法）由它守护。
 - 网关只依赖 `profiles/base.py` 的 `AgentProfile` 契约，不 import 具体 Profile（`test_gateway_boundary.py` 守护）。
