@@ -1,6 +1,6 @@
 # Spec: 底座 B 骨架 + AgentProfile seam + ChildEnglishProfile 状态机
 
-> 状态：ready-for-agent ｜ 关联 ADR：`ARCHITECTURE.md`
+> 状态：已实现（v0.1.0）｜ 关联 ADR：`ARCHITECTURE.md`
 
 ## Problem Statement
 

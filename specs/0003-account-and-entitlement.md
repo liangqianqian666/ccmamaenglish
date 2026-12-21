@@ -1,6 +1,6 @@
 # Spec: 家长账号、权益码、用量统计与管理后台
 
-> 状态：ready-for-agent ｜ 关联 ADR：`docs/adr/0002-account-and-entitlement-model.md`、`docs/adr/0003-operations-backend-in-private-repo.md` ｜ 词汇表：`GLOSSARY.md`（Account & Entitlement 章节）
+> 状态：已实现（私有仓 `ccmama-cloud`）｜ 关联 ADR：`docs/adr/0002-account-and-entitlement-model.md`、`docs/adr/0003-operations-backend-in-private-repo.md` ｜ 词汇表：`GLOSSARY.md`（Account & Entitlement 章节）
 
 ## Problem Statement
 

@@ -9,7 +9,7 @@
 - LiveKit Agents 生命周期/事件/低延迟选项注意点 → `docs/livekit-notes.md`（改网关事件桥、启动链路或 turn handling 前读）
 - 品牌色板、logo 与人物素材 → `docs/BRAND.md`（源图在本地 `brand/`，已 gitignore，不入库）
 - 服务器部署、容器与回滚 → `deploy/README.md`
-- 上线统一 TODO（唯一真相源，私有仓） → `../ccmama-cloud/docs/TODO.md`
+- 上线统一 TODO（唯一真相源，私有仓；开头「进行中」段 = 当前待办，接手先读它再动代码） → `../ccmama-cloud/docs/TODO.md`
 
 ## 检查
 
