@@ -57,5 +57,12 @@
   的 `end_of_turn_delay` 地板（真机量到 ~577 ms）。`endpointing.min_delay` 只是
   VAD 触发 END_OF_SPEECH 之后的再等量，改它不如改 VAD。网关把
   `min_silence_duration` 收到 0.3 s（`VAD_MIN_SILENCE_DURATION`）。
+- **提前生成对 Aliyun STT 基本无效**：框架只在 `FINAL_TRANSCRIPT` 和
+  `PREFLIGHT_TRANSCRIPT` 两种事件上触发 `on_preemptive_generation`
+  （`audio_recognition.py`）；Aliyun STT 只发 `INTERIM_TRANSCRIPT` +
+  `FINAL_TRANSCRIPT`，不支持 preflight 模式。于是提前生成只能等 FINAL 转写
+  （≈语音结束 + `max_sentence_silence`）才启动，而此刻 VAD 也刚好判定说完，
+  没有可重叠的窗口——真机 `preemptive_lead_time` 只有 10–90 ms。换支持
+  preflight 的 STT 或让 Aliyun 发 preflight 转写才能真正用上提前生成。
 - 查框架行为优先 `inspect.signature` / `grep -n` 定位到具体方法再读，避免整文件
   dump 源码挤占上下文。
