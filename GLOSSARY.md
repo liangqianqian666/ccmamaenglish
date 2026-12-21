@@ -83,7 +83,7 @@ _Avoid_: 失败生成, 空转, 无效生成
 _Avoid_: 家长控制台, 家长后台, 家长模式
 
 **Feedback**：
-家长对产品或会话的主动文字反馈；绑定 Parent Account，可选关联 Child Profile 与最近一次会话，由家长自愿撰写，不含孩子对话原文。
+家长对产品或会话的主动文字反馈；绑定 Parent Account，可选关联 Child Profile 与最近一次会话，可附家长**手动粘贴**的对话内容片段（`content_snippet`，不由系统自动采集转写或音频）。
 _Avoid_: 工单, 投诉, 反馈报告
 
 **Feedback Category**：
