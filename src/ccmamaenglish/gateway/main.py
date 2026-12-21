@@ -369,6 +369,17 @@ class GatewayAgent(Agent):
         # The finalized ASR sentence for the current turn; the turn-completed
         # message still carries the complete transcript from the chat message.
         self._final_user_transcript = ""
+        # True while ``session.say`` plays proactive speech: its audio may run
+        # through ``tts_node`` too, but its transcript line is already sent as
+        # a single final message and must not be mirrored as an interim line.
+        self._proactive_speaking = False
+        # Preemptive reply generation streams through tts_node before the
+        # child's turn commits. Its interim transcript is held back until the
+        # child's final transcript is published, so the display keeps
+        # child -> reply order. Live after a committed turn (and by default,
+        # for direct replies).
+        self._assistant_interim_live = True
+        self._pending_assistant_interim: str | None = None
         # Startup-chain telemetry (ADR-0008): client spans arrive over the
         # parent topic; the entrypoint owns the gateway spans and collector.
         self._telemetry = telemetry
@@ -408,7 +419,11 @@ class GatewayAgent(Agent):
         """
         self._publish(transcript_message(ASSISTANT_TRANSCRIPT, text, final=True))
         self._usage.record_tts_characters(len(text))
-        await self._speaker(text)
+        self._proactive_speaking = True
+        try:
+            await self._speaker(text)
+        finally:
+            self._proactive_speaking = False
 
     def _start_session_cap_watch(self) -> None:
         """Arm the one-shot Session Cap deadline when the session starts."""
@@ -502,6 +517,17 @@ class GatewayAgent(Agent):
                 transcript_message(CHILD_TRANSCRIPT, transcript, final=True)
             )
         self._final_user_transcript = ""
+        # The child's final line is out; now replay any preemptive reply text
+        # that arrived before the turn committed and stream the rest live.
+        self._assistant_interim_live = True
+        pending, self._pending_assistant_interim = (
+            self._pending_assistant_interim,
+            None,
+        )
+        if pending:
+            self._publish(
+                transcript_message(ASSISTANT_TRANSCRIPT, pending, final=False)
+            )
         await self.apply_instruction(self._profile.on_turn_end())
         self._turns_completed += 1
         # Measure the child's next silence from the completed turn. This also
@@ -531,6 +557,10 @@ class GatewayAgent(Agent):
     def on_user_state_changed(self, event: UserStateChangedEvent) -> None:
         """Translate LiveKit user-state transitions into seam events."""
         if event.new_state == "speaking" and event.old_state != "speaking":
+            # A new child turn starts: hold any preemptive reply transcript
+            # until this turn's child final line is published.
+            self._assistant_interim_live = False
+            self._pending_assistant_interim = None
             # Cancel the pending checkpoints before reporting the resumed gap,
             # so a re-engaging child never receives a goodbye from a stale
             # timer. The gap is still reported for signal classification.
@@ -902,19 +932,26 @@ class GatewayAgent(Agent):
     ) -> AsyncIterator[rtc.AudioFrame]:
         level = self._instruction.level
         streamed: list[str] = []
+        started_live = self._assistant_interim_live
 
         async def mirrored() -> AsyncIterator[str]:
             """Mirror the text fed to TTS into in-progress transcript lines."""
             async for chunk in guard.stream(text):
                 if chunk:
                     streamed.append(chunk)
-                    self._publish(
-                        transcript_message(
-                            ASSISTANT_TRANSCRIPT,
-                            "".join(streamed),
-                            final=False,
-                        )
-                    )
+                    if not self._proactive_speaking:
+                        current = "".join(streamed)
+                        if started_live or self._assistant_interim_live:
+                            self._publish(
+                                transcript_message(
+                                    ASSISTANT_TRANSCRIPT,
+                                    current,
+                                    final=False,
+                                )
+                            )
+                        else:
+                            # Preemptive: wait until the child final is out.
+                            self._pending_assistant_interim = current
                 yield chunk
 
         try:

@@ -440,6 +440,51 @@ def test_proactive_speech_is_published_without_feeding_the_report() -> None:
     assert profile.build_parent_report()["turns"] == []
 
 
+def test_proactive_speech_is_not_mirrored_as_an_interim_tts_transcript(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from livekit.agents import Agent, ModelSettings
+
+    publisher = RecordingPublisher()
+    profile = ChildEnglishProfile(initial_level_override=2)
+    holder: dict[str, GatewayAgent] = {}
+
+    async def fake_tts_node(
+        _agent: Agent, text: AsyncIterator[str], _settings: ModelSettings
+    ) -> AsyncIterator[object]:
+        async for _chunk in text:
+            pass
+        if False:  # pragma: no cover - makes this an async generator
+            yield None
+
+    monkeypatch.setattr(Agent.default, "tts_node", staticmethod(fake_tts_node))
+
+    class TtsDuringSpeaker:
+        """Simulates session.say() routing proactive audio through tts_node."""
+
+        async def __call__(self, text: str) -> None:
+            async def chunks() -> AsyncIterator[str]:
+                yield text
+
+            async for _ in holder["agent"].tts_node(chunks(), ModelSettings()):
+                pass
+
+    agent = _agent(profile, publisher=publisher, speaker=TtsDuringSpeaker())
+    holder["agent"] = agent
+
+    asyncio.run(agent.on_enter())
+
+    greeting = profile.on_session_start().proactive_text
+    assistant_messages = [
+        message
+        for message in publisher.messages
+        if message["type"] == ASSISTANT_TRANSCRIPT
+    ]
+    assert assistant_messages == [
+        {"type": ASSISTANT_TRANSCRIPT, "text": greeting, "final": True}
+    ]
+
+
 def test_proactive_goodbye_is_published_without_feeding_the_report() -> None:
     publisher = RecordingPublisher()
     speaker = Speaker()
@@ -587,3 +632,52 @@ def test_interrupted_assistant_item_marks_the_final_transcript() -> None:
     ]
     # The report keeps the un-marked text; the ellipsis is display-only.
     assert profile.assistant_texts == ("I see a",)
+
+
+def test_preemptive_reply_interim_waits_for_the_child_final_transcript(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from livekit.agents import Agent, ModelSettings
+    from livekit.agents.voice.events import UserStateChangedEvent
+
+    publisher = RecordingPublisher()
+    profile = ChildEnglishProfile(initial_level_override=2)
+    agent = _agent(profile, publisher=publisher)
+
+    async def fake_tts_node(
+        _agent: Agent, text: AsyncIterator[str], _settings: ModelSettings
+    ) -> AsyncIterator[object]:
+        async for _chunk in text:
+            pass
+        if False:  # pragma: no cover - makes this an async generator
+            yield None
+
+    monkeypatch.setattr(Agent.default, "tts_node", staticmethod(fake_tts_node))
+
+    async def chunks() -> AsyncIterator[str]:
+        yield "Yes! "
+
+    async def run() -> None:
+        agent.on_user_state_changed(
+            UserStateChangedEvent(
+                old_state="listening", new_state="speaking", created_at=1.0
+            )
+        )
+        # Preemptive generation runs while the child is still speaking.
+        async for _ in agent.tts_node(chunks(), ModelSettings()):
+            pass
+        await agent.on_user_turn_completed(
+            llm.ChatContext.empty(), _user_message("yes")
+        )
+
+    asyncio.run(run())
+
+    transcripts = [
+        message
+        for message in publisher.messages
+        if message["type"] in (CHILD_TRANSCRIPT, ASSISTANT_TRANSCRIPT)
+    ]
+    assert transcripts == [
+        {"type": CHILD_TRANSCRIPT, "text": "yes", "final": True},
+        {"type": ASSISTANT_TRANSCRIPT, "text": "Yes! ", "final": False},
+    ]
