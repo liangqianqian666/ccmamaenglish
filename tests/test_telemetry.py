@@ -32,6 +32,7 @@ from ccmamaenglish.gateway.telemetry import (
     GatewayStartupTracker,
     InteractionQualityCollector,
     StartupChainCollector,
+    WastedGenerationTracker,
 )
 from ccmamaenglish.profiles.child_english import ChildEnglishProfile
 from tests.support.fakes import FakeEngine, FixedClock, RecordingLogger
@@ -395,6 +396,43 @@ def test_negative_stop_delta_clamps_to_zero() -> None:
     response_ms = quality.on_barge_in_committed()
 
     assert response_ms == pytest.approx(0.0)
+
+
+# --- wasted generation tracker (ADR-0010) ---------------------------------
+
+
+def test_wasted_generations_are_generation_attempts_minus_final_replies() -> None:
+    tracker = WastedGenerationTracker()
+
+    tracker.on_reply_generation()
+    tracker.on_reply_generation()
+    tracker.on_final_reply("Hello there.")
+
+    assert tracker.wasted_count == 1
+
+
+def test_wasted_generations_never_go_negative() -> None:
+    tracker = WastedGenerationTracker()
+
+    tracker.on_final_reply("Hello there.")
+
+    assert tracker.wasted_count == 0
+
+
+def test_wasted_tokens_estimate_uses_the_billed_token_difference() -> None:
+    tracker = WastedGenerationTracker()
+    tracker.on_final_reply("x" * 40)  # ~10 tokens at 4 chars per token
+    tracker.on_usage(completion_tokens=100)
+
+    assert tracker.wasted_tokens_estimated == 90
+
+
+def test_wasted_tokens_estimate_clamps_to_zero() -> None:
+    tracker = WastedGenerationTracker()
+    tracker.on_final_reply("x" * 40)
+    tracker.on_usage(completion_tokens=5)
+
+    assert tracker.wasted_tokens_estimated == 0
 
 
 # --- gateway startup tracker ----------------------------------------------

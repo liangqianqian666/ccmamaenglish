@@ -457,15 +457,68 @@ class ConstraintGuard:
         Whole-sentence dedupe is the final line of defence against a repeated
         greeting/fallback being synthesized twice in one reply, in every guard
         mode.
+
+        In the production guard modes (``off`` / ``soft``) the first sentence
+        streams word by word so TTS starts on the first token; dedupe applies
+        from the second sentence on (ADR-0010 accepts a rare repeated opening
+        line). ``strict`` keeps sentence-by-sentence validation for every
+        sentence because a rewrite needs the complete sentence first.
         """
         spoken: set[str] = set()
-        async for sentence in _iter_sentences(text):
-            guarded = await self.process_sentence(sentence)
-            key = _sentence_key(guarded.text)
-            if not key or key in spoken:
+        if self.mode == "strict":
+            async for sentence in _iter_sentences(text):
+                guarded = await self.process_sentence(sentence)
+                key = _sentence_key(guarded.text)
+                if not key or key in spoken:
+                    continue
+                spoken.add(key)
+                yield guarded.text + " "
+            return
+
+        buffer = ""
+        emitted = 0
+        streaming_first = True
+        async for chunk in text:
+            if not chunk:
                 continue
-            spoken.add(key)
-            yield guarded.text + " "
+            buffer += chunk
+            if streaming_first:
+                match = _SENTENCE_BOUNDARY_RE.search(buffer)
+                if match is None:
+                    yield buffer[emitted:]
+                    emitted = len(buffer)
+                    continue
+                yield buffer[emitted : match.end()]
+                first_sentence = buffer[: match.start()].strip()
+                if first_sentence:
+                    await self.process_sentence(first_sentence)
+                    key = _sentence_key(first_sentence)
+                    if key:
+                        spoken.add(key)
+                streaming_first = False
+                buffer = buffer[match.end() :]
+                emitted = 0
+            while (boundary := _SENTENCE_BOUNDARY_RE.search(buffer)) is not None:
+                sentence = buffer[: boundary.start()].strip()
+                buffer = buffer[boundary.end() :]
+                if not sentence:
+                    continue
+                guarded = await self.process_sentence(sentence)
+                key = _sentence_key(guarded.text)
+                if not key or key in spoken:
+                    continue
+                spoken.add(key)
+                yield guarded.text + " "
+        remainder = buffer.strip()
+        if remainder:
+            guarded = await self.process_sentence(remainder)
+            if streaming_first:
+                # The single-sentence reply was already streamed word by word.
+                return
+            key = _sentence_key(guarded.text)
+            if key and key not in spoken:
+                spoken.add(key)
+                yield guarded.text + " "
 
     def log_summary(self, level: int) -> None:
         """Log per-turn rewrite count and latency for TTFT impact tracking."""

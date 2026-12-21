@@ -257,6 +257,19 @@ def test_page_wires_the_parent_data_channel() -> None:
         assert call in html, f"page is missing {call}"
 
 
+def test_page_renders_streaming_transcript_messages_under_the_silent_screen_contract() -> None:
+    html = page_html()
+
+    # Interim lines update in place; final lines freeze the line and start a new one.
+    assert "msg.final !== false" in html
+    assert "line-text" in html
+    # The rendering stays static and text-only (spec 0005 / silent-screen guard).
+    assert "innerHTML" not in html
+    assert "@keyframes" not in html
+    assert "requestAnimationFrame" not in html
+    assert "height:50vh" in html
+
+
 def test_page_sends_startup_chain_telemetry_over_the_parent_channel() -> None:
     html = page_html()
 

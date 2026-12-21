@@ -476,6 +476,36 @@ def test_compliant_sentence_is_emitted_before_the_source_ends() -> None:
     assert "It's a red apple." in first
 
 
+def test_first_sentence_streams_word_by_word_before_the_boundary() -> None:
+    async def scenario() -> tuple[str, str]:
+        queue: asyncio.Queue[str | None] = asyncio.Queue()
+
+        async def source() -> AsyncIterator[str]:
+            while True:
+                item = await queue.get()
+                if item is None:
+                    return
+                yield item
+
+        guard = ConstraintGuard(_card(), mode="off")
+        stream = guard.stream(source())
+
+        # No sentence boundary has arrived yet: the first words must not wait.
+        await queue.put("Hello ")
+        first = await asyncio.wait_for(anext(stream), timeout=1.0)
+        await queue.put("there! How ")
+        await queue.put("are you?")
+        await queue.put(None)
+        rest = "".join([piece async for piece in stream])
+        return first, rest
+
+    first, rest = asyncio.run(scenario())
+
+    assert first == "Hello "
+    assert "there! How " in rest
+    assert "are you?" in rest
+
+
 # ---------------------------------------------------------------------------
 # Gateway integration: constraints come only through the profile seam
 # ---------------------------------------------------------------------------

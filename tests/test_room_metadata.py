@@ -58,3 +58,19 @@ def test_times_out_to_empty_string_when_there_is_no_metadata() -> None:
         assert room.handlers.get("room_metadata_changed") == []
 
     asyncio.run(run())
+
+
+def test_local_mode_does_not_wait_for_metadata_by_default() -> None:
+    async def run() -> None:
+        room = FakeRoom("")
+        loop = asyncio.get_running_loop()
+        started = loop.time()
+
+        result = await wait_for_room_metadata(room)
+
+        assert result == ""
+        # Local mode must return without idling for a grace timeout.
+        assert loop.time() - started < 0.05
+        assert not room.handlers.get("room_metadata_changed")
+
+    asyncio.run(run())

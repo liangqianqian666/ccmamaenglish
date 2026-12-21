@@ -45,7 +45,15 @@ class LLMUsageRecord(TypedDict):
 
 
 class UsageRecord(TypedDict):
-    """The JSON-serializable per-session Usage Record (see GLOSSARY)."""
+    """The JSON-serializable per-session Usage Record (see GLOSSARY).
+
+    ``wasted_generation_count`` is the number of preemptive reply generations
+    that never landed as a finalized reply (ADR-0010). ``wasted_generation_tokens_estimated``
+    estimates their cost as billed LLM completion tokens minus the tokens in
+    finalized replies (rough charset estimate, clamped at zero); both are
+    best-effort and reported with the rest of the Usage Record once per
+    session.
+    """
 
     session_id: str
     account_id: str
@@ -59,6 +67,8 @@ class UsageRecord(TypedDict):
     asr_estimated_seconds: float
     tts_estimated_characters: int
     estimated_cost_cny: float
+    wasted_generation_count: int
+    wasted_generation_tokens_estimated: int
 
 PRICE_LLM_INPUT_ENV = "CC_PRICE_LLM_INPUT_PER_1K"
 PRICE_LLM_OUTPUT_ENV = "CC_PRICE_LLM_OUTPUT_PER_1K"
@@ -138,6 +148,8 @@ class UsageTracker:
         self._completion_tokens = 0
         self._asr_seconds = 0.0
         self._tts_characters = 0
+        self._wasted_generation_count = 0
+        self._wasted_generation_tokens_estimated = 0
         self._ended_at: float | None = None
         self._end_reason: EndReason = END_COMPLETED
 
@@ -155,6 +167,15 @@ class UsageTracker:
     def record_tts_characters(self, count: int) -> None:
         if count > 0:
             self._tts_characters += count
+
+    def record_wasted_generations(
+        self, *, count: int, tokens_estimated: int
+    ) -> None:
+        """Store the latest best-effort preemptive waste snapshot."""
+        self._wasted_generation_count = max(0, int(count))
+        self._wasted_generation_tokens_estimated = max(
+            0, int(tokens_estimated)
+        )
 
     def mark_ended(self, at: float, reason: EndReason) -> None:
         if self._ended_at is not None:
@@ -187,6 +208,10 @@ class UsageTracker:
             "asr_estimated_seconds": round(self._asr_seconds, 1),
             "tts_estimated_characters": self._tts_characters,
             "estimated_cost_cny": cost,
+            "wasted_generation_count": self._wasted_generation_count,
+            "wasted_generation_tokens_estimated": (
+                self._wasted_generation_tokens_estimated
+            ),
         }
 
 

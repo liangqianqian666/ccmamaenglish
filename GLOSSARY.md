@@ -33,8 +33,12 @@ _Avoid_: drill, 强制输出, target practice
 _Avoid_: drill turn
 
 **Transcript**：
-孩子一句话被 ASR 识别出的原文文本；家长面板按「孩子原话 + AI 回复」成对显示。
+孩子一句话被 ASR 最终定稿的原文；家长面板按「孩子原话 + AI 回复」成对显示，报告只含定稿内容。
 _Avoid_: 识别文本, 识别到的语言, 识别结果, 原话
+
+**Interim Transcript**：
+孩子还在说、或 AI 正在回复时，随识别/生成逐字变化的临时文字；词滞后显示、定稿后被 Transcript 替换。
+_Avoid_: partial, 临时文本, 打字机效果, 流式文本
 
 **Conversation Stage**：
 warm-up 或 conversation 两者之一；决定下一句回复的语气与教学姿态。进入 conversation 后一直跟随孩子，不再单独设立 lesson 阶段。
@@ -63,6 +67,14 @@ _Avoid_: 打断体验, 打断流畅度
 **False Interruption**：
 一个打断候选最终被判定为环境噪声、被恢复、从未成为真实轮次的情况。
 _Avoid_: 假打断
+
+**Preemptive Generation**：
+在判断孩子说完之前，用 ASR 的临时文字提前想回复、甚至先合成声音；最终文字变了就丢弃重来，把「确认说完」的沉默与「准备回复」重叠起来。
+_Avoid_: 预生成, 抢先回答
+
+**Wasted Generation**：
+提前生成中被丢弃、没有真正播出的那次生成；其 LLM/TTS 调用已计费，计次数用于成本核算。
+_Avoid_: 失败生成, 空转, 无效生成
 
 ## Parent Supervision
 

@@ -6,13 +6,19 @@ import asyncio
 import time
 from collections.abc import AsyncIterator, Callable
 
+import pytest
 from livekit.agents import ModelSettings, llm
 from livekit.agents.voice.events import (
     AgentFalseInterruptionEvent,
     UserStateChangedEvent,
 )
 
-from ccmamaenglish.gateway.main import GatewayAgent, TtsEngineCache
+from ccmamaenglish.gateway.main import (
+    GatewayAgent,
+    TtsEngineCache,
+    _make_stt,
+    build_turn_handling,
+)
 from ccmamaenglish.profiles.base import EventName, TurnInstruction, Voice
 from ccmamaenglish.profiles.stub import StubProfile
 from tests.support.fakes import FakeEngine
@@ -318,3 +324,37 @@ def test_unresumed_interruption_stays_pending_until_the_turn_commits() -> None:
     _commit(agent, "cat")
 
     assert _event_names(profile).count(EventName.BARGE_IN) == 1
+
+
+# ---------------------------------------------------------------------------
+# Turn handling for low latency (ADR-0010)
+# ---------------------------------------------------------------------------
+
+
+def test_turn_handling_enables_preemptive_generation_with_preemptive_tts() -> None:
+    handling = build_turn_handling()
+
+    assert handling["preemptive_generation"] == {
+        "enabled": True,
+        "preemptive_tts": True,
+        "max_retries": 3,
+        "max_speech_duration": 10.0,
+    }
+
+
+def test_turn_handling_tightens_vad_endpointing_without_touching_barge_in() -> None:
+    handling = build_turn_handling()
+
+    assert handling["endpointing"]["min_delay"] == 0.3
+    assert handling["interruption"]["min_words"] == 1
+    assert handling["interruption"]["false_interruption_timeout"] == 2.0
+
+
+def test_stt_tightens_asr_sentence_silence(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("DASHSCOPE_API_KEY", "test-key")
+
+    stt = _make_stt(None)  # type: ignore[arg-type]
+
+    assert stt._opts.max_sentence_silence == 300

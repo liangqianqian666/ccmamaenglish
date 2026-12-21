@@ -391,3 +391,50 @@ def test_end_reason_constants_are_the_five_values_the_cloud_accepts() -> None:
         "parent_exit",
         "error",
     )
+
+
+def test_usage_record_reports_wasted_preemptive_generations() -> None:
+    from livekit.agents.voice.events import SpeechCreatedEvent
+    from livekit.agents.voice.speech_handle import SpeechHandle
+
+    async def run() -> tuple[object, object]:
+        profile = ScriptedProfile()
+        agent = _agent(profile)
+
+        def speech(source: str) -> SpeechCreatedEvent:
+            return SpeechCreatedEvent(
+                speech_handle=SpeechHandle.create(allow_interruptions=True),
+                user_initiated=True,
+                source=source,  # type: ignore[arg-type]
+            )
+
+        # Two reply generations for one landed reply: the first was discarded.
+        agent.on_speech_created(speech("generate_reply"))
+        agent.on_speech_created(speech("generate_reply"))
+        # Proactive speech is not a reply generation and must not count.
+        agent.on_speech_created(speech("say"))
+        agent.on_conversation_item(_assistant_item("Hello there."))
+        # Billed completion tokens minus the finalized reply (~3 tokens).
+        agent.on_session_usage(
+            _usage_event(prompt_tokens=50, completion_tokens=45)
+        )
+        agent.end_profile_session()
+
+        record = agent.build_usage_record()
+        return (
+            record["wasted_generation_count"],
+            record["wasted_generation_tokens_estimated"],
+        )
+
+    assert asyncio.run(run()) == (1, 42)
+
+
+def test_usage_record_defaults_waste_fields_to_zero() -> None:
+    profile = ScriptedProfile()
+    agent = _agent(profile)
+
+    agent.end_profile_session()
+    record = agent.build_usage_record()
+
+    assert record["wasted_generation_count"] == 0
+    assert record["wasted_generation_tokens_estimated"] == 0

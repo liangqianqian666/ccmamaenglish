@@ -10,6 +10,9 @@ so a log collector can later build dashboards without re-instrumenting.
   ``gateway.greeting_first_frame`` spans around ``AgentSession.start``.
 * :class:`InteractionQualityCollector` counts False Interruptions and measures
   the barge-in response (user speech onset -> agent stops speaking).
+* :class:`WastedGenerationTracker` counts Wasted Generation: reply generations
+  started for preemptive generation that never landed as a finalized reply,
+  plus a token-difference estimate of what those discarded attempts cost.
 """
 
 from __future__ import annotations
@@ -141,6 +144,66 @@ class StartupChainCollector:
             extra={"startup_chain": fields},
         )
         self._emitted = True
+
+
+#: Rough characters per LLM token for English reply text (cost estimate only).
+CHARS_PER_TOKEN = 4
+
+
+def estimate_tokens(characters: int) -> int:
+    """Rough token estimate from a character count (never exact)."""
+    return math.ceil(max(0, characters) / CHARS_PER_TOKEN)
+
+
+class WastedGenerationTracker:
+    """Count Wasted Generation and estimate its token cost (ADR-0010).
+
+    Each ``speech_created`` event with ``source="generate_reply"`` is one reply
+    generation attempt (preemptive attempts and the final reply both emit one);
+    each finalized assistant reply is one attempt that landed. The difference
+    is the wasted count. Wasted tokens are estimated from the billed LLM
+    completion tokens minus the tokens in finalized replies (``chars / 4``),
+    clamped at zero, because the framework exposes no clean per-attempt token
+    count.
+    """
+
+    def __init__(self) -> None:
+        self._reply_generations = 0
+        self._final_replies = 0
+        self._final_characters = 0
+        self._billed_completion_tokens = 0
+
+    @property
+    def reply_generations(self) -> int:
+        return self._reply_generations
+
+    @property
+    def final_replies(self) -> int:
+        return self._final_replies
+
+    @property
+    def wasted_count(self) -> int:
+        return max(0, self._reply_generations - self._final_replies)
+
+    @property
+    def wasted_tokens_estimated(self) -> int:
+        return max(
+            0,
+            self._billed_completion_tokens - estimate_tokens(self._final_characters),
+        )
+
+    def on_reply_generation(self) -> None:
+        """A reply generation attempt started (preemptive or final)."""
+        self._reply_generations += 1
+
+    def on_final_reply(self, text: str) -> None:
+        """An assistant reply landed as a finalized conversation item."""
+        self._final_replies += 1
+        self._final_characters += len(text.strip())
+
+    def on_usage(self, *, completion_tokens: int) -> None:
+        """Record the cumulative billed LLM completion tokens so far."""
+        self._billed_completion_tokens = max(0, int(completion_tokens))
 
 
 class GatewayStartupTracker:

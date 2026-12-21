@@ -160,6 +160,9 @@
   const CHILD_NAME_KEY = 'ccmama.child_name';
   let autoScroll = true;
   let exitRequested = false;
+  // In-progress transcript line body per speaker; interim messages update it
+  // in place and a final message freezes it.
+  const activeTranscriptLines = { child: null, assistant: null };
   // Label shown for the child's lines: "User" until a child name arrives from
   // the session context (child_name message); the name is cached locally so
   // the next session shows it right away.
@@ -256,6 +259,8 @@
     toggleTranscript.setAttribute('aria-pressed', 'true');
     autoScroll = true;
     exitRequested = false;
+    activeTranscriptLines.child = null;
+    activeTranscriptLines.assistant = null;
     levelEl.textContent = '-';
     levelStars.textContent = '';
     levelDown.disabled = false;
@@ -263,7 +268,7 @@
   }
 
   function appendTranscriptLine(role, text) {
-    if (typeof text !== 'string' || !text) return;
+    if (typeof text !== 'string' || !text) return null;
     const line = document.createElement('div');
     line.className = 'line ' + role;
     const who = document.createElement('span');
@@ -275,6 +280,30 @@
     line.append(who, body);
     transcriptEl.appendChild(line);
     if (autoScroll) transcriptEl.scrollTop = transcriptEl.scrollHeight;
+    return body;
+  }
+
+  // Interim transcript messages (final=false) update the current line in
+  // place; a final message freezes that line and the next one starts fresh.
+  function showTranscriptLine(role, text, final) {
+    if (typeof text !== 'string' || !text) return;
+    const active = activeTranscriptLines[role];
+    if (!final) {
+      if (active) {
+        active.textContent = text;
+        if (autoScroll) transcriptEl.scrollTop = transcriptEl.scrollHeight;
+      } else {
+        activeTranscriptLines[role] = appendTranscriptLine(role, text);
+      }
+      return;
+    }
+    if (active) {
+      active.textContent = text;
+      activeTranscriptLines[role] = null;
+      if (autoScroll) transcriptEl.scrollTop = transcriptEl.scrollHeight;
+    } else {
+      appendTranscriptLine(role, text);
+    }
   }
 
   function handleParentMessage(msg) {
@@ -284,9 +313,9 @@
     } else if (msg.type === 'child_name') {
       setChildName(msg.name);
     } else if (msg.type === 'child_transcript') {
-      appendTranscriptLine('child', msg.text);
+      showTranscriptLine('child', msg.text, msg.final !== false);
     } else if (msg.type === 'assistant_transcript') {
-      appendTranscriptLine('assistant', msg.text);
+      showTranscriptLine('assistant', msg.text, msg.final !== false);
     }
   }
 

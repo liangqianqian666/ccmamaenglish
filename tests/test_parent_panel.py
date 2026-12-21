@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from collections.abc import AsyncIterator
 from typing import Any
 
 import pytest
@@ -25,7 +26,12 @@ from ccmamaenglish.gateway.parent_channel import (
     LEVEL,
     LEVEL_ADJUST,
     ParentCommand,
+    TranscriptMessage,
+    lag_interim_transcript,
+    mark_interrupted_transcript,
     parse_parent_command,
+    parse_transcript_message,
+    transcript_message,
 )
 from ccmamaenglish.gateway.session_context import SessionContext
 from ccmamaenglish.profiles.base import ChildProfileInfo, TurnInstruction, Voice
@@ -326,8 +332,8 @@ def test_child_and_assistant_transcripts_are_published_in_order() -> None:
         if message["type"] in (CHILD_TRANSCRIPT, ASSISTANT_TRANSCRIPT)
     ]
     assert transcripts == [
-        {"type": CHILD_TRANSCRIPT, "text": "I see a cat."},
-        {"type": ASSISTANT_TRANSCRIPT, "text": "A cat!"},
+        {"type": CHILD_TRANSCRIPT, "text": "I see a cat.", "final": True},
+        {"type": ASSISTANT_TRANSCRIPT, "text": "A cat!", "final": True},
     ]
 
 
@@ -371,3 +377,187 @@ def test_end_reason_constants_include_parent_exit() -> None:
         "parent_exit",
         "error",
     )
+
+
+# ---------------------------------------------------------------------------
+# Streaming transcript protocol (spec 0005)
+# ---------------------------------------------------------------------------
+
+
+def test_transcript_message_encodes_final_flag_and_defaults_true() -> None:
+    assert transcript_message(CHILD_TRANSCRIPT, "I see", final=False) == {
+        "type": CHILD_TRANSCRIPT,
+        "text": "I see",
+        "final": False,
+    }
+    assert transcript_message(ASSISTANT_TRANSCRIPT, "Hello!") == {
+        "type": ASSISTANT_TRANSCRIPT,
+        "text": "Hello!",
+        "final": True,
+    }
+
+
+def test_parse_transcript_message_defaults_missing_final_to_true() -> None:
+    assert parse_transcript_message(
+        json.dumps({"type": CHILD_TRANSCRIPT, "text": "Hi"})
+    ) == TranscriptMessage(kind=CHILD_TRANSCRIPT, text="Hi", final=True)
+    assert parse_transcript_message(
+        json.dumps(
+            {"type": ASSISTANT_TRANSCRIPT, "text": "Hello", "final": False}
+        )
+    ) == TranscriptMessage(
+        kind=ASSISTANT_TRANSCRIPT, text="Hello", final=False
+    )
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        b"not json",
+        json.dumps({"type": LEVEL, "level": 2}),
+        json.dumps({"type": CHILD_TRANSCRIPT}),
+        json.dumps({"type": CHILD_TRANSCRIPT, "text": ""}),
+        json.dumps({"type": CHILD_TRANSCRIPT, "text": "hi", "final": "no"}),
+    ],
+)
+def test_parse_transcript_message_ignores_malformed_packets(
+    data: bytes | str,
+) -> None:
+    assert parse_transcript_message(data) is None
+
+
+def test_interim_transcript_lags_by_two_words() -> None:
+    assert lag_interim_transcript("I see a cat") == "I see"
+    assert lag_interim_transcript("a cat") == ""
+    assert lag_interim_transcript("  one   two three four  ") == "one two"
+
+
+def test_interrupted_transcript_gets_a_single_ellipsis() -> None:
+    assert mark_interrupted_transcript("I see a") == "I see a…"
+    assert mark_interrupted_transcript("I see a…") == "I see a…"
+
+
+# --- gateway event bridge for streaming transcripts -------------------------
+
+
+def test_proactive_speech_is_published_without_feeding_the_report() -> None:
+    publisher = RecordingPublisher()
+    profile = ChildEnglishProfile(initial_level_override=2)
+    agent = _agent(profile, publisher=publisher)
+
+    asyncio.run(agent.on_enter())
+
+    greeting = profile.on_session_start().proactive_text
+    assistant_messages = [
+        message
+        for message in publisher.messages
+        if message["type"] == ASSISTANT_TRANSCRIPT
+    ]
+    assert assistant_messages == [
+        {"type": ASSISTANT_TRANSCRIPT, "text": greeting, "final": True}
+    ]
+    assert profile.assistant_texts == ()
+    agent.end_profile_session()
+    assert profile.build_parent_report()["turns"] == []
+
+
+def test_child_interim_transcript_lags_and_final_replaces_it() -> None:
+    from livekit.agents.voice.events import UserInputTranscribedEvent
+
+    publisher = RecordingPublisher()
+    profile = ChildEnglishProfile(initial_level_override=2)
+    agent = _agent(profile, publisher=publisher)
+
+    agent.on_user_input_transcribed(
+        UserInputTranscribedEvent(transcript="I see", is_final=False)
+    )
+    agent.on_user_input_transcribed(
+        UserInputTranscribedEvent(transcript="I see a cat", is_final=False)
+    )
+    agent.on_user_input_transcribed(
+        UserInputTranscribedEvent(transcript="I see a cat.", is_final=True)
+    )
+    asyncio.run(
+        agent.on_user_turn_completed(
+            llm.ChatContext.empty(), _user_message("I see a cat.")
+        )
+    )
+
+    child = [
+        message
+        for message in publisher.messages
+        if message["type"] == CHILD_TRANSCRIPT
+    ]
+    assert child == [
+        {"type": CHILD_TRANSCRIPT, "text": "I see", "final": False},
+        {"type": CHILD_TRANSCRIPT, "text": "I see a cat.", "final": True},
+    ]
+
+
+def test_assistant_reply_streams_to_tts_and_the_transcript(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from livekit.agents import Agent, ModelSettings
+
+    publisher = RecordingPublisher()
+    profile = ChildEnglishProfile(initial_level_override=2)
+    agent = _agent(profile, publisher=publisher)
+
+    async def fake_tts_node(
+        _agent: Agent, text: AsyncIterator[str], _settings: ModelSettings
+    ) -> AsyncIterator[object]:
+        async for _chunk in text:
+            pass
+        if False:  # pragma: no cover - makes this an async generator
+            yield None
+
+    monkeypatch.setattr(Agent.default, "tts_node", staticmethod(fake_tts_node))
+
+    async def chunks() -> AsyncIterator[str]:
+        yield "Hello "
+        yield "there! How are you?"
+
+    async def run() -> None:
+        async for _ in agent.tts_node(chunks(), ModelSettings()):
+            pass
+
+    asyncio.run(run())
+
+    streamed = [
+        message
+        for message in publisher.messages
+        if message["type"] == ASSISTANT_TRANSCRIPT
+    ]
+    assert streamed == [
+        {"type": ASSISTANT_TRANSCRIPT, "text": "Hello ", "final": False},
+        {"type": ASSISTANT_TRANSCRIPT, "text": "Hello there! ", "final": False},
+        {
+            "type": ASSISTANT_TRANSCRIPT,
+            "text": "Hello there! How are you? ",
+            "final": False,
+        },
+    ]
+
+
+def test_interrupted_assistant_item_marks_the_final_transcript() -> None:
+    publisher = RecordingPublisher()
+    profile = ChildEnglishProfile(initial_level_override=2)
+    agent = _agent(profile, publisher=publisher)
+
+    interrupted = ConversationItemAddedEvent(
+        item=llm.ChatMessage(
+            role="assistant", content=["I see a"], interrupted=True
+        )
+    )
+    agent.on_conversation_item(interrupted)
+
+    assistant = [
+        message
+        for message in publisher.messages
+        if message["type"] == ASSISTANT_TRANSCRIPT
+    ]
+    assert assistant == [
+        {"type": ASSISTANT_TRANSCRIPT, "text": "I see a…", "final": True}
+    ]
+    # The report keeps the un-marked text; the ellipsis is display-only.
+    assert profile.assistant_texts == ("I see a",)

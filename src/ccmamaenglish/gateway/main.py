@@ -47,6 +47,8 @@ from livekit.agents.voice.events import (
     AgentStateChangedEvent,
     CloseEvent,
     SessionUsageUpdatedEvent,
+    SpeechCreatedEvent,
+    UserInputTranscribedEvent,
     UserStateChangedEvent,
 )
 from livekit.agents.voice.turn import TurnHandlingOptions
@@ -90,8 +92,11 @@ from .parent_channel import (
     PARENT_TOPIC,
     ParentCommand,
     encode_message,
+    lag_interim_transcript,
+    mark_interrupted_transcript,
     parse_client_telemetry,
     parse_parent_command,
+    transcript_message,
 )
 from .session_context import SessionContext
 from .silence import SilenceScheduler, SilenceTracker
@@ -99,6 +104,7 @@ from .telemetry import (
     GatewayStartupTracker,
     InteractionQualityCollector,
     StartupChainCollector,
+    WastedGenerationTracker,
     elapsed_ms,
 )
 from .usage import (
@@ -139,10 +145,25 @@ The H5 client already runs acoustic echo cancellation, so a gateway-side
 warmup would only block the child's first chance to barge in.
 """
 
+# --- Low-latency turn handling (ADR-0010, spec 0005) -----------------------
+# Starting points for field calibration against the ADR-0008 "turn latency"
+# logs. Keep them as constants so on-device tuning does not hunt wiring code.
+ENDPOINTING_MIN_DELAY = 0.3
+"""Seconds of silence after speech before the child's turn is declared done."""
+ASR_MAX_SENTENCE_SILENCE_MS = 300
+"""Paraformer end-of-sentence silence before it emits the final transcript."""
+PREEMPTIVE_MAX_RETRIES = 3
+"""Cap on preemptive reply attempts per user turn (stops runaway retries)."""
+PREEMPTIVE_MAX_SPEECH_DURATION = 10.0
+"""Longest child speech (s) that still triggers preemptive generation."""
+
 
 def build_turn_handling() -> TurnHandlingOptions:
-    """Return the conservative VAD + one-word ASR barge-in configuration.
+    """Return the low-latency VAD endpointing + conservative barge-in config.
 
+    Preemptive generation (including preemptive TTS) overlaps "is the child
+    done?" with "write and synthesize the reply"; a discarded attempt is
+    accounted for in the Usage Record. Endpointing is tightened to ~0.3 s.
     A 0.20 s VAD window opens a barge-in candidate, one ASR word confirms it,
     and the framework pauses (never kills) the reply. If no committed turn
     arrives within ``false_interruption_timeout``, the reply resumes. Forcing
@@ -153,7 +174,17 @@ def build_turn_handling() -> TurnHandlingOptions:
         # Avoid the implicit cloud ``TurnDetector`` default; VAD endpointing is
         # deterministic and needs no LiveKit inference credentials.
         "turn_detection": "vad",
-        "endpointing": {"mode": "fixed", "min_delay": 0.5, "max_delay": 3.0},
+        "endpointing": {
+            "mode": "fixed",
+            "min_delay": ENDPOINTING_MIN_DELAY,
+            "max_delay": 3.0,
+        },
+        "preemptive_generation": {
+            "enabled": True,
+            "preemptive_tts": True,
+            "max_retries": PREEMPTIVE_MAX_RETRIES,
+            "max_speech_duration": PREEMPTIVE_MAX_SPEECH_DURATION,
+        },
         "interruption": {
             "enabled": True,
             "mode": "vad",
@@ -335,12 +366,18 @@ class GatewayAgent(Agent):
             publisher or self._session_publish
         )
         self._parent_tasks: set[asyncio.Task[None]] = set()
+        # The finalized ASR sentence for the current turn; the turn-completed
+        # message still carries the complete transcript from the chat message.
+        self._final_user_transcript = ""
         # Startup-chain telemetry (ADR-0008): client spans arrive over the
         # parent topic; the entrypoint owns the gateway spans and collector.
         self._telemetry = telemetry
         self._quality = InteractionQualityCollector(
             session_id=str(self._context.session_id or session_id or "")
         )
+        # Wasted Generation (ADR-0010): preemptive reply attempts that never
+        # landed in a finalized reply, reported with the Usage Record.
+        self._waste = WastedGenerationTracker()
 
     def _session_agent_is_speaking(self) -> bool:
         return self.session.agent_state == "speaking"
@@ -363,7 +400,13 @@ class GatewayAgent(Agent):
         self._publish_child_name()
 
     async def _say_proactive(self, text: str) -> None:
-        """Speak fixed proactive text and count its TTS characters."""
+        """Show proactive text in the transcript, then speak and count it.
+
+        Proactive speech (greeting, scaffold, re-prompt, goodbye) is published
+        as a final assistant transcript line but never goes through
+        ``on_assistant_utterance``: the parent report pairing is unaffected.
+        """
+        self._publish(transcript_message(ASSISTANT_TRANSCRIPT, text, final=True))
         self._usage.record_tts_characters(len(text))
         await self._speaker(text)
 
@@ -451,12 +494,35 @@ class GatewayAgent(Agent):
                     end=ended_at,
                 )
             )
-            self._publish({"type": CHILD_TRANSCRIPT, "text": transcript})
+            self._publish(
+                transcript_message(CHILD_TRANSCRIPT, transcript, final=True)
+            )
+        self._final_user_transcript = ""
         await self.apply_instruction(self._profile.on_turn_end())
         self._turns_completed += 1
         # Measure the child's next silence from the completed turn. This also
         # replaces any window started at VAD speech stop for the same turn.
         self._start_silence_watch()
+
+    def on_user_input_transcribed(
+        self, event: UserInputTranscribedEvent
+    ) -> None:
+        """Publish word-lagged interim child transcripts as ASR revises them.
+
+        ``is_final=True`` only records the sentence; the complete transcript
+        is published with ``final=true`` when the turn commits in
+        ``on_user_turn_completed``.
+        """
+        transcript = (event.transcript or "").strip()
+        if not transcript:
+            return
+        if event.is_final:
+            self._final_user_transcript = transcript
+            return
+        lagged = lag_interim_transcript(transcript)
+        if not lagged:
+            return
+        self._publish(transcript_message(CHILD_TRANSCRIPT, lagged, final=False))
 
     def on_user_state_changed(self, event: UserStateChangedEvent) -> None:
         """Translate LiveKit user-state transitions into seam events."""
@@ -504,7 +570,18 @@ class GatewayAgent(Agent):
             if text:
                 self._usage.record_tts_characters(len(text))
                 self._profile.on_assistant_utterance(text)
-                self._publish({"type": ASSISTANT_TRANSCRIPT, "text": text})
+                self._waste.on_final_reply(text)
+                self._sync_waste()
+                final_text = (
+                    mark_interrupted_transcript(text)
+                    if item.interrupted
+                    else text
+                )
+                self._publish(
+                    transcript_message(
+                        ASSISTANT_TRANSCRIPT, final_text, final=True
+                    )
+                )
 
         if self._latency is not None:
             sample = self._latency.on_conversation_item(event)
@@ -640,10 +717,24 @@ class GatewayAgent(Agent):
         self._usage.record_llm_tokens(
             prompt_tokens=prompt, completion_tokens=completion
         )
+        self._waste.on_usage(completion_tokens=completion)
+        self._sync_waste()
 
     def on_session_usage(self, event: SessionUsageUpdatedEvent) -> None:
         """Feed the framework's cumulative session usage into the record."""
         self.record_session_usage(event.usage)
+
+    def on_speech_created(self, event: SpeechCreatedEvent) -> None:
+        """Count every reply generation, including discarded preemptive ones."""
+        if event.source == "generate_reply":
+            self._waste.on_reply_generation()
+            self._sync_waste()
+
+    def _sync_waste(self) -> None:
+        self._usage.record_wasted_generations(
+            count=self._waste.wasted_count,
+            tokens_estimated=self._waste.wasted_tokens_estimated,
+        )
 
     def persist_parent_report(self) -> dict[str, object] | None:
         """Build and store the parent report once, if the profile supports it.
@@ -806,9 +897,25 @@ class GatewayAgent(Agent):
         model_settings: ModelSettings,
     ) -> AsyncIterator[rtc.AudioFrame]:
         level = self._instruction.level
+        streamed: list[str] = []
+
+        async def observed() -> AsyncIterator[str]:
+            """Mirror the text fed to TTS into in-progress transcript lines."""
+            async for chunk in guard.stream(text):
+                if chunk:
+                    streamed.append(chunk)
+                    self._publish(
+                        transcript_message(
+                            ASSISTANT_TRANSCRIPT,
+                            "".join(streamed),
+                            final=False,
+                        )
+                    )
+                yield chunk
+
         try:
             async for frame in Agent.default.tts_node(
-                self, guard.stream(text), model_settings
+                self, observed(), model_settings
             ):
                 yield frame
         finally:
@@ -823,21 +930,25 @@ class GatewayAgent(Agent):
 
 
 #: How long the worker waits for room metadata that lands just after connect.
-ROOM_METADATA_WAIT_SECONDS = 1.0
+#: Cloud metadata is written atomically with the room (token room config), so
+#: it is already present at connect; a grace timeout would only make local
+#: open-source mode idle for a second before the greeting (ADR-0010).
+ROOM_METADATA_WAIT_SECONDS = 0.0
 
 
 async def wait_for_room_metadata(
     room: object, *, timeout: float = ROOM_METADATA_WAIT_SECONDS
 ) -> str:
-    """Return the room metadata, waiting briefly for the post-connect update.
+    """Return the room metadata without idling in local mode.
 
-    With some clients (the JS SDK among them) the agent's join response can
-    arrive before the room metadata; the metadata then lands via the
-    ``room_metadata_changed`` event shortly after connect. Missing metadata
-    (local open-source mode) simply times out and returns an empty string.
+    Cloud metadata is set with the room configuration, so it is available as
+    soon as the agent connects and returns immediately. When it is empty (local
+    open-source mode) the default ``timeout`` of 0 returns an empty string
+    right away. Callers that expect a metadata event shortly after connect can
+    pass a positive ``timeout`` to wait on ``room_metadata_changed``.
     """
     metadata = getattr(room, "metadata", "") or ""
-    if metadata:
+    if metadata or timeout <= 0:
         return metadata
     loop = asyncio.get_running_loop()
     future: asyncio.Future[str] = loop.create_future()
@@ -890,6 +1001,7 @@ def _make_stt(http_session: aiohttp.ClientSession) -> agents_stt.STT:
     return aliyun.STT(
         language=env_value("ASR_LANGUAGE", "en"),
         model=env_value("ASR_MODEL", "paraformer-realtime-v2"),
+        max_sentence_silence=ASR_MAX_SENTENCE_SILENCE_MS,
         http_session=http_session,
     )
 
@@ -1021,6 +1133,8 @@ async def entrypoint(ctx: JobContext) -> None:
         )
         session.on("conversation_item_added", agent.on_conversation_item)
         session.on("session_usage_updated", agent.on_session_usage)
+        session.on("user_input_transcribed", agent.on_user_input_transcribed)
+        session.on("speech_created", agent.on_speech_created)
 
         # Parent Panel commands and telemetry arrive as room data packets.
         agent_ref[0] = agent
