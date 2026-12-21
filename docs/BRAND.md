@@ -4,7 +4,7 @@
 
 ## 色彩
 
-CSS 变量定义在 `web/h5/index.html` 的 `:root` 里（目前只有一个页面；等出现第二个页面时再抽成共享 `brand.css`，不要提前抽象）。
+CSS 变量定义在 `web/h5/index.html` 的 `:root` 里；家长端（私有仓 `ccmama-cloud`）的 `templates/base.html` 与 `templates/chat.html` 用同一套变量名与色值（跨仓各一份，改色要两边同步）。孩子端与家长端都只有单页内联样式，暂不抽共享 `brand.css`。
 
 | 变量 | 色值 | 用途 |
 | --- | --- | --- |
@@ -59,7 +59,7 @@ CSS 变量定义在 `web/h5/index.html` 的 `:root` 里（目前只有一个页�
 
 ### 页面派生图 `web/h5/assets/`
 
-页面只引用这里裁好、透明底、2x 大小的派生图；不要把 `brand/` 源图直接挂进页面。
+页面只引用这里裁好、透明底、2x 大小的派生图；不要把 `brand/` 源图直接挂进页面。家长端私有仓把 `ccmama-emblem.png` / `ccmama-wordmark.png` 原样拷贝在 `src/ccmama_cloud/static/brand/` 引用，源头仍是这里。
 
 | 文件 | 尺寸 | 来源与用途 |
 | --- | --- | --- |
