@@ -82,6 +82,14 @@ _Avoid_: 失败生成, 空转, 无效生成
 孩子屏一级界面上的家长监督区：顶部当前难度、难度±、退出聊天（从上一页跳入时才显示），下半屏转写滚动区（带隐藏开关）；与运营方「管理后台」是两回事。
 _Avoid_: 家长控制台, 家长后台, 家长模式
 
+**Feedback**：
+家长对产品或会话的主动文字反馈；绑定 Parent Account，可选关联 Child Profile 与最近一次会话，由家长自愿撰写，不含孩子对话原文。
+_Avoid_: 工单, 投诉, 反馈报告
+
+**Feedback Category**：
+家长提交 Feedback 时可选、默认「其他」的轻量归类，首版为声音/卡顿、听不懂/难度、内容/话题、其他；存文本、不做硬枚举约束。
+_Avoid_: 反馈类型, 标签, 优先级
+
 ## Account & Entitlement
 
 **Parent Account**：
@@ -107,6 +115,10 @@ _Avoid_: 充值余额
 **Recharge Code**：
 Trial Code 与 Membership Code 的统称：管理员按批次生成、线下流转的凭证，一码一次性、通用（不绑定手机号）。
 _Avoid_: 优惠券, 邀请码
+
+**Account Origin**：
+账号当前来源的分析标签，由兑换历史读时推导：兑过 Membership Code 为会员码（membership）、否则兑过 Trial Code 为试用码（trial）、都没兑为未激活（none）。与 Entitlement 正交，只是分析标签，不参与准入判断。
+_Avoid_: 用户等级, 会员身份, 套餐类型
 
 **Usage Record**：
 一次会话的用量明细：Parent Account、Child Profile、起止时间、对话分钟、LLM token、估算成本、结束原因。
