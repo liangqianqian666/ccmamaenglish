@@ -1,6 +1,6 @@
 # Spec: 低延迟交互 + 实时转写（回复提速与下半屏流式显示）
 
-> 状态：ready-for-agent ｜ 关联 ADR：`docs/adr/0001-child-led-conversation-with-level-ceiling.md`、`docs/adr/0005-parent-supervision-panel.md`、`docs/adr/0008-telemetry-startup-chain-and-interaction-quality.md` ｜ 词汇表：`GLOSSARY.md`（Transcript / Interaction Quality 章节）
+> 状态：已实现（v0.7.0）｜ 关联 ADR：`docs/adr/0001-child-led-conversation-with-level-ceiling.md`、`docs/adr/0005-parent-supervision-panel.md`、`docs/adr/0008-telemetry-startup-chain-and-interaction-quality.md` ｜ 词汇表：`GLOSSARY.md`（Transcript / Interaction Quality 章节）
 >
 > 修订：本 spec 取代 `specs/0004` 里「流式转写」的非目标（原文把「流式（逐字/partial）转写」列为不做范围）；0004 的其余契约不变。
 
