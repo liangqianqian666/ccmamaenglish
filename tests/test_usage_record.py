@@ -99,6 +99,7 @@ def _metadata() -> str:
         {
             "session_id": "sess-1",
             "account_id": "acct-1",
+            "device_id": "device-1",
             "child": {"profile_id": "child-1", "name": "Mia", "age": 5},
             "limits": {
                 "session_cap_seconds": 1800,
@@ -210,6 +211,7 @@ def test_usage_record_aggregates_tokens_estimates_and_cost() -> None:
 
         assert record["session_id"] == "sess-1"
         assert record["account_id"] == "acct-1"
+        assert record["device_id"] == "device-1"
         assert record["child_profile_id"] == "child-1"
         assert record["started_at"] == datetime.fromtimestamp(
             1000.0, tz=timezone.utc
@@ -327,6 +329,7 @@ def test_local_mode_usage_record_has_empty_account_ids() -> None:
 
     assert record["session_id"] == "local-session"
     assert record["account_id"] == ""
+    assert record["device_id"] == ""
     assert record["child_profile_id"] == ""
 
 

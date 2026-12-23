@@ -152,6 +152,7 @@ def _context() -> SessionContext:
             {
                 "session_id": "sess-1",
                 "account_id": "acct-1",
+                "device_id": "device-1",
                 "child": {"profile_id": "child-1", "name": "Mia", "age": 5},
                 "limits": {"session_cap_seconds": 1800},
             }
@@ -195,6 +196,7 @@ def test_gateway_reports_usage_exactly_once_at_session_end() -> None:
         assert len(reporter.records) == 1
         assert reporter.records[0]["session_id"] == "sess-1"
         assert reporter.records[0]["account_id"] == "acct-1"
+        assert reporter.records[0]["device_id"] == "device-1"
         assert reporter.records[0]["end_reason"] == "completed"
 
     asyncio.run(run())

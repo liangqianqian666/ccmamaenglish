@@ -52,11 +52,13 @@ class UsageRecord(TypedDict):
     estimates their cost as billed LLM completion tokens minus the tokens in
     finalized replies (rough charset estimate, clamped at zero); both are
     best-effort and reported with the rest of the Usage Record once per
-    session.
+    session. ``device_id`` is the client device from room metadata
+    (``account_id`` + ``device_id`` identifies the device); empty in local mode.
     """
 
     session_id: str
     account_id: str
+    device_id: str
     child_profile_id: str
     started_at: str
     ended_at: str
@@ -195,6 +197,7 @@ class UsageTracker:
         return {
             "session_id": self._session_id,
             "account_id": self._context.account_id or "",
+            "device_id": self._context.device_id or "",
             "child_profile_id": self._context.child.profile_id,
             "started_at": _iso_utc(self._started_at),
             "ended_at": _iso_utc(ended_at),

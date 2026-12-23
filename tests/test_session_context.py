@@ -26,6 +26,7 @@ def _metadata(**overrides: object) -> str:
     payload: dict[str, object] = {
         "session_id": "sess-1",
         "account_id": "acct-1",
+        "device_id": "device-1",
         "child": {
             "profile_id": "child-1",
             "name": "Mia",
@@ -48,6 +49,7 @@ def test_metadata_parses_the_child_context_and_limits() -> None:
     assert context.is_local is False
     assert context.session_id == "sess-1"
     assert context.account_id == "acct-1"
+    assert context.device_id == "device-1"
     assert context.child == ChildProfileInfo(
         profile_id="child-1",
         name="Mia",
@@ -82,6 +84,7 @@ def test_invalid_fields_degrade_individually_without_raising() -> None:
         {
             "session_id": 123,
             "account_id": "",
+            "device_id": 7,
             "child": {
                 "profile_id": 7,
                 "name": 42,
@@ -100,6 +103,7 @@ def test_invalid_fields_degrade_individually_without_raising() -> None:
 
     assert context.session_id is None
     assert context.account_id is None
+    assert context.device_id is None
     assert context.child.profile_id == ""
     assert context.child.name == ""
     assert context.child.age is None

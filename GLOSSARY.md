@@ -100,6 +100,11 @@ _Avoid_: 用户, admin, 幼儿园账号
 隶属于某个 Parent Account 的孩子信息（名字、年龄、兴趣、Voice）；对话、Level 和用量都以孩子档案为单位。
 _Avoid_: 孩子账号, 学生
 
+**Device**：
+同一 Parent Account 可以同时登录的多台设备。客户端首次打开时在浏览器本地生成并持久化的随机 id（`device_id`）；`account_id` + `device_id` 唯一标识一台设备，用于在会话、用量上报和告警里区分设备端。旧客户端不带时为空。
+_Avoid_: 终端, 机型, 指纹
+
+
 **Entitlement**：
 账号当前可对话的资格，以到期日表示。试用和会员都折算成天数累加到同一个到期日，不做区分。
 _Avoid_: 余额, 套餐, 订阅
@@ -121,7 +126,7 @@ _Avoid_: 优惠券, 邀请码
 _Avoid_: 用户等级, 会员身份, 套餐类型
 
 **Usage Record**：
-一次会话的用量明细：Parent Account、Child Profile、起止时间、对话分钟、LLM token、估算成本、结束原因。
+一次会话的用量明细：Parent Account、Device、Child Profile、起止时间、对话分钟、LLM token、估算成本、结束原因。
 _Avoid_: 日志, 流水
 
 **Session Cap**：

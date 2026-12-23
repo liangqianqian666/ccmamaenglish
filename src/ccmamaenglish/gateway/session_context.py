@@ -5,6 +5,7 @@ The cloud token service writes one JSON document into the room metadata::
     {
       "session_id": "…",
       "account_id": "…",
+      "device_id": "…",
       "child": {"profile_id": "…", "name": "…", "age": 5,
                 "interests": […], "voice_id": "longxing_v3"},
       "limits": {"session_cap_seconds": 1800, "daily_remaining_seconds": 7200}
@@ -40,10 +41,11 @@ class SessionLimits:
 
 @dataclass(frozen=True)
 class SessionContext:
-    """Account, child and limits for one voice session."""
+    """Account, device, child and limits for one voice session."""
 
     session_id: str | None = None
     account_id: str | None = None
+    device_id: str | None = None
     child: ChildProfileInfo = ChildProfileInfo()
     limits: SessionLimits = SessionLimits()
 
@@ -53,6 +55,7 @@ class SessionContext:
         return (
             self.session_id is None
             and self.account_id is None
+            and self.device_id is None
             and self.child == ChildProfileInfo()
             and self.limits == SessionLimits()
         )
@@ -93,6 +96,7 @@ class SessionContext:
         return cls(
             session_id=_optional_str(data.get("session_id")),
             account_id=_optional_str(data.get("account_id")),
+            device_id=_optional_str(data.get("device_id")),
             child=_parse_child(data.get("child")),
             limits=_parse_limits(data.get("limits")),
         )
