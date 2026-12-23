@@ -24,6 +24,7 @@ mkdir -p "../ccmamaenglish-demo-evidence"
 
 - [ ] `.env` 是北京地域 DashScope key（CosyVoice 音色与 key 地域绑定）。
 - [ ] 手机/电脑静音拨片关闭，系统音量打开，自动锁屏关闭。
+- [ ] 环境尽量安静、设备靠近孩子：旁人完整说话可能被识别为打断（已知限制，见 README「Barge-in 与 TTFT」）。
 - [ ] 演示浏览器允许麦克风；H5 页面用系统相机扫码打开（不要微信 webview）。
 - [ ] 录像前先跑一遍 `tools/demo_evidence.py`，确认报告工具可用（见 §4）。
 - [ ] 录屏工具同时录麦克风；终端日志另存 `gateway.log` 便于后期对时。

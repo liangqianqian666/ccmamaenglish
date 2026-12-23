@@ -162,6 +162,11 @@ AGENT_PROFILE=ccmamaenglish.profiles.echo:EchoProfile
 若孩子仍难以插话，优先放宽 `min_duration`（如 `0.15`）或缩短
 `false_interruption_timeout`，而不是提高 `min_words`。
 
+已知限制：当前 `interruption.mode="vad"` 无法区分说话人——旁边有其他人完整说一句话时，
+仍可能截断 AI 并被当成一轮对话。MVP 阶段接受此限制：使用时尽量在安静环境、设备靠近
+孩子。若真机频繁出现，再评估把 `interruption.mode` 改为 `"adaptive"` 做一次真机验证
+（效果不佳可退回 `"vad"`，并同步更新 ADR-0010）。
+
 **逐轮 TTFT 日志**由 `src/ccmamaenglish/gateway/metrics.py` 的
 `TurnLatencyCollector` 输出，每轮一条 `turn latency`，字段（毫秒）：
 

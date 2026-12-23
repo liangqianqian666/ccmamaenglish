@@ -66,3 +66,14 @@
   preflight 的 STT 或让 Aliyun 发 preflight 转写才能真正用上提前生成。
 - 查框架行为优先 `inspect.signature` / `grep -n` 定位到具体方法再读，避免整文件
   dump 源码挤占上下文。
+
+## Adaptive interruption（`interruption.mode="adaptive"`，2026-12 调研）
+
+- 音频模型判断「AI 说话时的插话是真打断，还是应答声/噪声/背景声」，约 30 ms 推理；
+  官方称可滤掉约 51% 的 VAD 误打断。**只门控 AI 说话时的打断**：AI 静默时旁人
+  说话仍会提交成一轮，不能靠它区分说话人。
+- 凭证沿用 `LIVEKIT_API_KEY` / `LIVEKIT_API_SECRET`（或 `LIVEKIT_INFERENCE_*`）。
+- 计费：自建 agent 按请求计费（约 $1.20 / 1000 请求，开发期有免费额度）；Cloud 托管
+  agent 免费。不可用时自动回退 VAD。
+- 当前选 `"vad"`（ADR-0010）。复评方案：只改 `interruption.mode` 做真机验证，
+  不行就退回；改动前同步 ADR-0010 与 README「Barge-in 与 TTFT」。
