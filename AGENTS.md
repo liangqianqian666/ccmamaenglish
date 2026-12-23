@@ -42,6 +42,7 @@
 
 - 创建：`scripts/new-worktree.sh <name> [base-ref]`（默认从 `integration/child-english-base` 切，分支不存在则 HEAD；脚本会打印路径与收尾命令）。Claude Code 里用 `/sisi-newworktree <name>`。
 - 清理：Claude Code 里用 `/sisi-rmworktree <name>`；手动则按脚本打印的 `git worktree remove` + `git branch -d`。
+- 已有的 worktree 想在当前 Claude Code 会话里直接干活：用 `EnterWorktree`（`path` 指到 `.worktrees/<name>`），不用另开终端。
 - 在 worktree 里干活时，所有 git 命令都显式 `cd .worktrees/<name>` 或 `git -C .worktrees/<name>`，别依赖当前目录（并行命令容易跑错到主检出）。
 
 ## 约定
