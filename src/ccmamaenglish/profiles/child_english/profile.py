@@ -158,6 +158,16 @@ _GOODBYE_TEXTS: dict[int, str] = {
     4: "Bye bye! You did a great job today.",
     5: "Goodbye! You did a great job today. See you soon.",
 }
+#: Spoken heads-up shortly before the Session Cap: a wrap-up cue, not the
+#: goodbye (the Cap still ends with ``_GOODBYE_TEXTS``). Each line stays inside
+#: the level's ``max_sentence_length`` word budget.
+_CAP_WARNING_TEXTS: dict[int, str] = {
+    1: "Almost time to go.",
+    2: "Almost time to go. One more?",
+    3: "We have a little time left. Let's play one more.",
+    4: "We are almost out of time today. Let's finish this one, then say goodbye.",
+    5: "We are almost out of time today. Let's finish our last idea, then say goodbye.",
+}
 
 #: One-shot guidance appended to the instruction *after* a partial success.
 #: The child showed understanding in Chinese; the reply should acknowledge it
@@ -741,6 +751,20 @@ class ChildEnglishProfile:
         """
         self._topics.reprompt()
         return self._instruction(NO_INTERVENTION)
+
+    def on_session_cap_warning(self) -> TurnInstruction | None:
+        """Warn the child shortly before the Session Cap (about 30 s left).
+
+        A proactive wrap-up line with ``end_session=False``: the gateway keeps
+        the session going and asks ``on_session_cap`` for the goodbye at the
+        deadline. Level and prompt are untouched.
+        """
+        logger.info("session cap warning -> wrap-up")
+        return replace(
+            self._instruction(),
+            proactive_text=_CAP_WARNING_TEXTS[self.level],
+            end_session=False,
+        )
 
     def on_session_cap(self) -> TurnInstruction:
         """The session reached its Session Cap: say goodbye and end.

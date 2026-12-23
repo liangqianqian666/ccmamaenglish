@@ -310,6 +310,21 @@ class SessionCapAware(Protocol):
 
 
 @runtime_checkable
+class SessionCapWarningAware(Protocol):
+    """Optional: a profile that warns the child shortly before the Cap.
+
+    The gateway arms a heads-up ``SESSION_CAP_WARNING_SECONDS`` before the
+    Session Cap and speaks the returned ``proactive_text`` without ending the
+    session; the Cap goodbye still follows at the deadline. Return ``None`` to
+    stay silent. Profiles without this hook go straight to the Cap goodbye.
+    """
+
+    def on_session_cap_warning(self) -> TurnInstruction | None:
+        """Return a wrap-up instruction that never ends the session."""
+        ...
+
+
+@runtime_checkable
 class SessionIdentity(Protocol):
     """Optional: exposes the session identifier used in the Usage Record."""
 

@@ -74,6 +74,7 @@ def test_optional_capabilities_are_separate_from_the_agent_profile_protocol() ->
         AgentProfile,
         ParentReportAware,
         SessionCapAware,
+        SessionCapWarningAware,
         SessionIdentity,
     )
     from ccmamaenglish.profiles.child_english import ChildEnglishProfile
@@ -81,11 +82,13 @@ def test_optional_capabilities_are_separate_from_the_agent_profile_protocol() ->
     full = ChildEnglishProfile(initial_level_override=2)
     assert isinstance(full, AgentProfile)
     assert isinstance(full, SessionCapAware)
+    assert isinstance(full, SessionCapWarningAware)
     assert isinstance(full, SessionIdentity)
     assert isinstance(full, ParentReportAware)
 
     stub = StubProfile()
     assert isinstance(stub, AgentProfile)
     assert not isinstance(stub, SessionCapAware)
+    assert not isinstance(stub, SessionCapWarningAware)
     assert not isinstance(stub, SessionIdentity)
     assert not isinstance(stub, ParentReportAware)

@@ -68,6 +68,7 @@ from ..profiles.base import (
     ParentCommandAware,
     ParentReportAware,
     SessionCapAware,
+    SessionCapWarningAware,
     SessionIdentity,
     SessionLifecycleConfig,
     TurnInstruction,
@@ -166,6 +167,14 @@ PREEMPTIVE_MAX_RETRIES = 3
 """Cap on preemptive reply attempts per user turn (stops runaway retries)."""
 PREEMPTIVE_MAX_SPEECH_DURATION = 10.0
 """Longest child speech (s) that still triggers preemptive generation."""
+
+# --- Session Cap heads-up ---------------------------------------------------
+SESSION_CAP_WARNING_SECONDS = 30.0
+"""How long before the Session Cap the child hears a wrap-up heads-up.
+
+The warning is voice-only (no screen countdown); a cap tightened to the day's
+last seconds (<= this window) skips it and goes straight to the goodbye.
+"""
 
 
 def build_turn_handling() -> TurnHandlingOptions:
@@ -445,14 +454,50 @@ class GatewayAgent(Agent):
             return
         self._cap_task = loop.create_task(self._session_cap_watch())
 
+    def _cap_warning_delay(self) -> float | None:
+        """Seconds until the pre-cap heads-up, or None when there is none.
+
+        Only ``SessionCapWarningAware`` profiles get the warning, and only when
+        the cap leaves more than the warning window: a cap already tightened to
+        the day's last seconds goes straight to the goodbye.
+        """
+        cap = self._session_cap_seconds
+        if cap is None or not isinstance(self._profile, SessionCapWarningAware):
+            return None
+        delay = cap - SESSION_CAP_WARNING_SECONDS
+        return delay if delay > 0 else None
+
     async def _session_cap_watch(self) -> None:
         try:
-            await self._sleep(self._session_cap_seconds)  # type: ignore[arg-type]
+            warning_delay = self._cap_warning_delay()
+            cap = self._session_cap_seconds
+            if warning_delay is None:
+                await self._sleep(cap)  # type: ignore[arg-type]
+            else:
+                await self._sleep(warning_delay)
+                if self._session_ending or self._profile_ended:
+                    return
+                await self._speak_session_cap_warning()
+                if self._session_ending or self._profile_ended:
+                    return
+                await self._sleep(cap - warning_delay)  # type: ignore[operator]
             if self._session_ending or self._profile_ended:
                 return
             await self._speak_session_cap()
         except asyncio.CancelledError:
             return
+
+    async def _speak_session_cap_warning(self) -> None:
+        """Ask the profile for its pre-cap heads-up and speak it, never end."""
+        instruction: TurnInstruction | None = (
+            self._profile.on_session_cap_warning()
+            if isinstance(self._profile, SessionCapWarningAware)
+            else None
+        )
+        if instruction is None or not instruction.proactive_text:
+            return
+        # The warning is a wrap-up only: the Cap goodbye still ends the session.
+        await self._apply_and_react(replace(instruction, end_session=False))
 
     async def _speak_session_cap(self) -> None:
         """Ask the profile for its goodbye, then end the session once."""

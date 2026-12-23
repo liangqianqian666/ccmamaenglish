@@ -117,6 +117,7 @@ Profile → 网关（指令）：
 - **原则**：网关只依赖 `AgentProfile` 抽象接口，**永不 import 具体业务类**；换 Profile = 换一个实现该接口的模块 + 一份配置，网关零改动。
 - **可选能力 Protocol**（`profiles/base.py`，**不并入 `AgentProfile`**，保持 Stub/Echo 的 `isinstance` 兼容）：
   - `SessionCapAware.on_session_cap()`：Session Cap 到时返回告别指令；未实现则网关静默结束（`end_reason=session_cap`）。
+  - `SessionCapWarningAware.on_session_cap_warning()`：Session Cap 前 30 秒返回语音收尾预告（不结束会话，到点仍走告别）；未实现或上限本身 ≤30 秒时不预告，直接告别。
   - `SessionIdentity.session_id`：会话标识，写入 Usage Record / 报告。
   - `ParentReportAware.build_parent_report()`：会话结束生成会话报告。
   - `ParentCommandAware.on_parent_level_adjust(delta)` / `on_parent_exit()`：进度面板的实时指令（手动 ± 难度、温柔告别退出，`end_reason=parent_exit`）；未实现则命令被忽略（ADR-0004/0005）。

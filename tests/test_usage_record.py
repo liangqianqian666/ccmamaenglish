@@ -282,8 +282,12 @@ def test_usage_record_end_reason_for_session_cap() -> None:
 
         await agent.on_enter()
         await asyncio.sleep(0)
-        sleep.fire(1800.0)
-        await asyncio.sleep(0)
+        sleep.fire(1770.0)
+        for _ in range(4):
+            await asyncio.sleep(0)
+        sleep.fire(30.0)
+        for _ in range(4):
+            await asyncio.sleep(0)
 
         record = agent.build_usage_record()
         assert record["end_reason"] == "session_cap"

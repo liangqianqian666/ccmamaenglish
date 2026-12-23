@@ -488,15 +488,60 @@ def test_session_cap_says_goodbye_and_ends_once() -> None:
 
         await agent.on_enter()
         await _settle()
-        assert sleep.pending() == [1800.0]
+        assert sleep.pending() == [1770.0]
 
-        sleep.fire(1800.0)
+        # 30 s before the Cap: a spoken wrap-up heads-up, no ending yet.
+        sleep.fire(1770.0)
+        await _settle()
+        assert profile.session_ended is False
+        assert end_requester.calls == 0
+        assert "time" in speaker.spoken[-1].casefold()
+        assert "bye" not in speaker.spoken[-1].casefold()
+        assert sleep.pending() == [30.0]
+
+        sleep.fire(30.0)
         await _settle()
 
         assert profile.session_ended is True
         assert end_requester.calls == 1
         assert "bye" in speaker.spoken[-1].casefold()
         assert sleep.pending() == []
+
+    asyncio.run(run())
+
+
+def test_short_session_cap_skips_the_warning() -> None:
+    async def run() -> None:
+        sleep = ManualSleep()
+        lifecycle = SessionLifecycleConfig()
+        profile = ChildEnglishProfile(
+            initial_level_override=2,
+            lifecycle_config=lifecycle,
+            clock=lambda: 100.0,
+        )
+        speaker = Speaker()
+        end_requester = EndRequester()
+        agent = _agent(
+            profile,
+            speaker=speaker,
+            end_requester=end_requester,
+            sleep=sleep,
+            lifecycle=lifecycle,
+            session_cap_seconds=20.0,
+        )
+
+        await agent.on_enter()
+        await _settle()
+        # The day's remaining time leaves no room for a warning window.
+        assert sleep.pending() == [20.0]
+
+        sleep.fire(20.0)
+        await _settle()
+
+        assert profile.session_ended is True
+        assert end_requester.calls == 1
+        assert "bye" in speaker.spoken[-1].casefold()
+        assert "time" not in speaker.spoken[-1].casefold()
 
     asyncio.run(run())
 
@@ -549,7 +594,7 @@ def test_another_end_cancels_the_pending_session_cap_timer() -> None:
         assert profile.session_ended is True
         assert end_requester.calls == 1
 
-        assert 1800.0 not in sleep.pending()
+        assert 1770.0 not in sleep.pending()
 
     asyncio.run(run())
 

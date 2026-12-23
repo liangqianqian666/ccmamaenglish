@@ -300,7 +300,7 @@ Token 端点行为：每次请求签发一个 **15 分钟**、加入一个**新�
 }
 ```
 
-会话纪律：Silence Auto-End 默认 90 秒无孩子说话先问一次、再 30 秒无回应告别结束（`CC_AWAY_SILENCE_SECONDS` / `CC_AWAY_GRACE_SECONDS` 可配）；到达 Session Cap（`min(30 分钟, 当日剩余)`）时温柔告别再断开；结束原因记为 `completed | away_goodbye | session_cap | error`。元数据缺字段或格式错误会安全降级，不会中断会话。
+会话纪律：Silence Auto-End 默认 90 秒无孩子说话先问一次、再 30 秒无回应告别结束（`CC_AWAY_SILENCE_SECONDS` / `CC_AWAY_GRACE_SECONDS` 可配）；到达 Session Cap（`min(30 分钟, 当日剩余)`）前 30 秒先用语音预告收尾（剩余不足 30 秒时不预告），到点温柔告别再断开；结束原因记为 `completed | away_goodbye | session_cap | error`。元数据缺字段或格式错误会安全降级，不会中断会话。
 
 ## 容器部署（服务器）
 

@@ -456,3 +456,21 @@ def test_session_cap_returns_a_goodbye_instruction_without_changing_level() -> N
     assert goodbye.voice == start.voice
     card = profile.get_constraint_card(start.level)
     assert len(goodbye.proactive_text.split()) <= card.max_sentence_length
+
+
+def test_session_cap_warning_is_a_wrap_up_that_does_not_end() -> None:
+    profile = ChildEnglishProfile(initial_level_override=2)
+    start = profile.on_session_start()
+
+    warning = profile.on_session_cap_warning()
+
+    assert warning is not None
+    assert warning.end_session is False
+    assert warning.proactive_text
+    assert "bye" not in warning.proactive_text.casefold()
+    assert warning.level == start.level
+    assert warning.system_prompt == start.system_prompt
+    assert warning.voice == start.voice
+    assert profile.session_ended is False
+    card = profile.get_constraint_card(start.level)
+    assert len(warning.proactive_text.split()) <= card.max_sentence_length
