@@ -13,7 +13,7 @@ that is exactly what the real gateway produces when it has no measurement. Live
 TTFT evidence must come from the 5-minute recording (see ``docs/DEMO.md``).
 
 By default the report is written outside the repository:
-``~/ccmamaenglish-demo-evidence/parent-report-synthetic.json``. Use ``--out`` to
+``~/sisiprojects/ccmamaenglish-demo-evidence/parent-report-synthetic.json``. Use ``--out`` to
 write elsewhere (for example the clearly-labelled sample under
 ``docs/examples/``).
 """
@@ -41,7 +41,7 @@ from tests.support.event_source import FakeGatewayEventSource  # noqa: E402
 
 SYNTHETIC_SESSION_ID = "demo-evidence-synthetic"
 SYNTHETIC_START = 1_700_000_000.0
-DEFAULT_EVIDENCE_DIR = Path.home() / "ccmamaenglish-demo-evidence"
+DEFAULT_EVIDENCE_DIR = Path.home() / "sisiprojects" / "ccmamaenglish-demo-evidence"
 DEFAULT_REPORT_NAME = "parent-report-synthetic.json"
 PROFILE_LOGGER = "ccmamaenglish.profiles.child_english.profile"
 _SCAFFOLD_LOG_RE = re.compile(r"^scaffold step (\d):")
