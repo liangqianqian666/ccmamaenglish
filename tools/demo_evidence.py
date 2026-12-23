@@ -12,9 +12,9 @@ TTFT / latency is *not* fabricated. The parent report shows
 that is exactly what the real gateway produces when it has no measurement. Live
 TTFT evidence must come from the 5-minute recording (see ``docs/DEMO.md``).
 
-By default the report is written outside the repository:
-``~/sisiprojects/ccmamaenglish-demo-evidence/parent-report-synthetic.json``. Use ``--out`` to
-write elsewhere (for example the clearly-labelled sample under
+By default the report is written outside the repository, in a sibling of the
+main checkout: ``../ccmamaenglish-demo-evidence/parent-report-synthetic.json``.
+Use ``--out`` to write elsewhere (for example the clearly-labelled sample under
 ``docs/examples/``).
 """
 
@@ -24,6 +24,7 @@ import argparse
 import json
 import logging
 import re
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any, Sequence
@@ -41,7 +42,24 @@ from tests.support.event_source import FakeGatewayEventSource  # noqa: E402
 
 SYNTHETIC_SESSION_ID = "demo-evidence-synthetic"
 SYNTHETIC_START = 1_700_000_000.0
-DEFAULT_EVIDENCE_DIR = Path.home() / "sisiprojects" / "ccmamaenglish-demo-evidence"
+
+
+def _main_checkout_root() -> Path:
+    """Root of the main checkout, even when run from a linked worktree."""
+    try:
+        common_dir = subprocess.run(
+            ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
+            cwd=REPO_ROOT,
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+    except (OSError, subprocess.CalledProcessError):
+        common_dir = ""
+    return Path(common_dir).parent if common_dir else REPO_ROOT
+
+
+DEFAULT_EVIDENCE_DIR = _main_checkout_root().parent / "ccmamaenglish-demo-evidence"
 DEFAULT_REPORT_NAME = "parent-report-synthetic.json"
 PROFILE_LOGGER = "ccmamaenglish.profiles.child_english.profile"
 _SCAFFOLD_LOG_RE = re.compile(r"^scaffold step (\d):")

@@ -17,7 +17,7 @@ test -f .env || { cp .env.example .env; $EDITOR .env; }
 .venv/bin/pip install -e ".[dev]"
 .venv/bin/python -m ccmamaenglish.verify   # 五项真实调用全部 PASS，不能有 FAIL
 
-mkdir -p "$HOME/sisiprojects/ccmamaenglish-demo-evidence"
+mkdir -p "../ccmamaenglish-demo-evidence"
 ```
 
 录制前确认：
@@ -34,9 +34,9 @@ mkdir -p "$HOME/sisiprojects/ccmamaenglish-demo-evidence"
 
 ```bash
 cd "$(git rev-parse --show-toplevel)"
-CC_REPORT_PATH="$HOME/sisiprojects/ccmamaenglish-demo-evidence/parent-report-live.json" \
+CC_REPORT_PATH="../ccmamaenglish-demo-evidence/parent-report-live.json" \
 AGENT_PROFILE=ccmamaenglish.profiles.child_english:ChildEnglishProfile \
-  .venv/bin/cc-agent dev 2>&1 | tee "$HOME/sisiprojects/ccmamaenglish-demo-evidence/gateway.log"
+  .venv/bin/cc-agent dev 2>&1 | tee "../ccmamaenglish-demo-evidence/gateway.log"
 ```
 
 启动成功应看到：
@@ -118,7 +118,7 @@ qrencode -o /tmp/cc-qr.png "https://<tunnel-host>/?k=cc-demo" && open /tmp/cc-qr
   满 20 轮自动输出
   `ttft distribution (last 20 turns): {'turns': ..., 'p50_ms': ..., 'p90_ms': ..., 'hit_rate': ..., 'target_ms': 800.0, ...}`。
   目标 `< 800 ms` 按 `ttft_ms`（首个音频包）计算。
-- **报告**：`parent report written: /Users/<you>/sisiprojects/ccmamaenglish-demo-evidence/parent-report-live.json`。
+- **报告**：`parent report written: ../ccmamaenglish-demo-evidence/parent-report-live.json`。
 
 **TTFT 诚实说明：** 分布只在满 20 轮后自动输出。5 分钟若不足 20 轮，镜头里逐条展示
 `turn latency` 的实际值，并在视频说明中写明“样本不足 20，未生成分布”；不要用合成数字补位。
@@ -136,9 +136,9 @@ grep -R "ChildEnglishProfile\|EchoProfile" src/ccmamaenglish/gateway || echo "ga
 停掉终端 A 的 worker，用同一个 H5 页面（刷新后重新拿 token 即可），只改环境变量：
 
 ```bash
-CC_REPORT_PATH="$HOME/sisiprojects/ccmamaenglish-demo-evidence/unused-echo.json" \
+CC_REPORT_PATH="../ccmamaenglish-demo-evidence/unused-echo.json" \
 AGENT_PROFILE=ccmamaenglish.profiles.echo:EchoProfile \
-  .venv/bin/cc-agent dev 2>&1 | tee "$HOME/sisiprojects/ccmamaenglish-demo-evidence/gateway-echo.log"
+  .venv/bin/cc-agent dev 2>&1 | tee "../ccmamaenglish-demo-evidence/gateway-echo.log"
 ```
 
 成功应看到：
@@ -156,7 +156,7 @@ TTFT 指标与报告 seam 全部不变；它不产生家长报告（不是真实
 **真实会话报告**（录制用，由网关在会话结束时写出）：
 
 ```bash
-cat "$HOME/sisiprojects/ccmamaenglish-demo-evidence/parent-report-live.json" | .venv/bin/python -m json.tool
+cat "../ccmamaenglish-demo-evidence/parent-report-live.json" | .venv/bin/python -m json.tool
 ```
 
 镜头里展示 `session` / `metrics` / `level_change_events` / `turns`
@@ -168,7 +168,7 @@ cat "$HOME/sisiprojects/ccmamaenglish-demo-evidence/parent-report-live.json" | .
 **合成证据工具**（不录音、不联网、不是 live run）：
 
 ```bash
-# 默认写到仓库外：~/sisiprojects/ccmamaenglish-demo-evidence/parent-report-synthetic.json
+# 默认写到仓库外：../ccmamaenglish-demo-evidence/parent-report-synthetic.json
 .venv/bin/python tools/demo_evidence.py
 
 # 指定路径（仓库内样例就是下面这条命令生成的）
@@ -193,8 +193,8 @@ cat "$HOME/sisiprojects/ccmamaenglish-demo-evidence/parent-report-live.json" | .
 2. 复制模板并按实际录音时间对齐每条 cue：
 
    ```bash
-   cp docs/demo-captions.srt "$HOME/sisiprojects/ccmamaenglish-demo-evidence/demo-captions.srt"
-   $EDITOR "$HOME/sisiprojects/ccmamaenglish-demo-evidence/demo-captions.srt"
+   cp docs/demo-captions.srt "../ccmamaenglish-demo-evidence/demo-captions.srt"
+   $EDITOR "../ccmamaenglish-demo-evidence/demo-captions.srt"
    ```
 
    SRT 时间格式是 `HH:MM:SS,mmm --> HH:MM:SS,mmm`。对齐方法：以开场问候的第一声为
@@ -204,7 +204,7 @@ cat "$HOME/sisiprojects/ccmamaenglish-demo-evidence/parent-report-live.json" | .
 
    ```bash
    ffmpeg -i demo.mp4 \
-     -vf "subtitles=$HOME/sisiprojects/ccmamaenglish-demo-evidence/demo-captions.srt:force_style='Fontsize=22,Outline=1,Shadow=1'" \
+     -vf "subtitles=../ccmamaenglish-demo-evidence/demo-captions.srt:force_style='Fontsize=22,Outline=1,Shadow=1'" \
      -c:a copy demo-captioned.mp4
    ffprobe -v error -show_entries format=duration -of csv=p=0 demo-captioned.mp4
    ```
@@ -220,5 +220,5 @@ cat "$HOME/sisiprojects/ccmamaenglish-demo-evidence/parent-report-live.json" | .
 - [ ] 录像已加字幕；孩子屏一级界面的监督控件（当前难度 / 难度± / 转写滚动区 + 隐藏开关）正常；
       从家长端页面跳入时（有来路）顶部出现「退出聊天」，扫码独立打开时隐藏。
 - [ ] 留存本次真实演示的家长报告 JSON
-      （`~/sisiprojects/ccmamaenglish-demo-evidence/parent-report-live.json`）。
+      （`../ccmamaenglish-demo-evidence/parent-report-live.json`）。
 - [ ] 真机（H5 / Playground）麦克风、出声、打断与长静默体验已确认。

@@ -65,7 +65,7 @@ CSS 变量定义在 `web/h5/index.html` 的 `:root` 里；家长端（私有仓 
 
 ### 页面派生图 `web/h5/assets/`
 
-页面只引用这里裁好、透明底、2x 大小的派生图；不要把 `brand/` 源图直接挂进页面。家长端私有仓把 `ccmama-emblem.png` / `ccmama-wordmark.png` 原样拷贝在 `src/ccmama_cloud/static/brand/` 引用，`~/lxxpopup/baby-balloon-game/assets/brand/` 也各有一份原样拷贝；源头仍是这里。
+页面只引用这里裁好、透明底、2x 大小的派生图；不要把 `brand/` 源图直接挂进页面。家长端私有仓把 `ccmama-emblem.png` / `ccmama-wordmark.png` 原样拷贝在 `src/ccmama_cloud/static/brand/` 引用，`../baby-balloon-game/assets/brand/` 也各有一份原样拷贝；源头仍是这里。
 
 | 文件 | 尺寸 | 来源与用途 |
 | --- | --- | --- |
