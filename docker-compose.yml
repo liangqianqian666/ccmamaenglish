@@ -16,7 +16,7 @@ services:
         PIP_INDEX_URL: ${PIP_INDEX_URL:-}
         PIP_TRUSTED_HOST: ${PIP_TRUSTED_HOST:-}
         APT_MIRROR: ${APT_MIRROR:-deb.debian.org}
-    image: ccmamaenglish-gateway:0.5.0
+    image: ccmamaenglish-gateway:0.7.0
     container_name: ccmama-gateway
     restart: unless-stopped
     init: true
