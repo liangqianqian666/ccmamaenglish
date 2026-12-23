@@ -8,7 +8,7 @@
 - 已定决策 → `docs/adr/` ｜ 规格 → `specs/` ｜ Demo 手册 → `docs/DEMO.md`
 - LiveKit Agents 生命周期/事件/低延迟选项注意点 → `docs/livekit-notes.md`（改网关事件桥、启动链路或 turn handling 前读）
 - 品牌色板、logo 与人物素材 → `docs/BRAND.md`（源图在本地 `brand/`，已 gitignore，不入库）
-- 免费游戏站（balloon / market / phonics / sentence，含品牌 SVG 图标与词图） → `../baby-balloon-game`（并行 worktree 在 `../baby-balloon-game-wt/`，规则看该仓 `.claude/CLAUDE.md`；游戏功能不要在本仓开 worktree）
+- 免费游戏站（balloon / market / phonics / sentence，含品牌 SVG 图标与词图） → `../freegame`（并行 worktree 在 `../freegame-wt/`，规则看该仓 `.claude/CLAUDE.md`；游戏功能不要在本仓开 worktree）
 - 服务器部署、容器与回滚 → `deploy/README.md`
 - 上线统一 TODO（唯一真相源，私有仓；开头「进行中」段 = 当前待办，接手先读它再动代码） → `../ccmama-cloud/docs/TODO.md`
 
