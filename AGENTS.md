@@ -8,6 +8,7 @@
 - 已定决策 → `docs/adr/` ｜ 规格 → `specs/` ｜ Demo 手册 → `docs/DEMO.md`
 - LiveKit Agents 生命周期/事件/低延迟选项注意点 → `docs/livekit-notes.md`（改网关事件桥、启动链路或 turn handling 前读）
 - 品牌色板、logo 与人物素材 → `docs/BRAND.md`（源图在本地 `brand/`，已 gitignore，不入库）
+- 免费游戏站（balloon / market / phonics / sentence，含品牌 SVG 图标与词图） → `../baby-balloon-game`（并行 worktree 在 `../baby-balloon-game-wt/`，规则看该仓 `.claude/CLAUDE.md`；游戏功能不要在本仓开 worktree）
 - 服务器部署、容器与回滚 → `deploy/README.md`
 - 上线统一 TODO（唯一真相源，私有仓；开头「进行中」段 = 当前待办，接手先读它再动代码） → `../ccmama-cloud/docs/TODO.md`
 
@@ -52,3 +53,17 @@
 - 新 Profile 能力走 `profiles/base.py` 的可选 Protocol（`*Aware` / `SessionIdentity`），不并入 `AgentProfile`，保持 Stub/Echo 的 `isinstance` 兼容；清单以 `profiles/base.py` 为准。
 - 加/改音色：网关 `profiles/child_english/voice_config.py` 与私有家长端仓 `ccmama-cloud` 的 `config.py` 各有一份 6 音色清单，两边同步（ADR-0007）。
 - 家长端页面与账号在私有仓 `ccmama-cloud`；会话上下文经 room metadata 的 `child` 对象传入网关。
+
+## Agent skills
+
+### Issue tracker
+
+本地 markdown：issue 在 `.scratch/<feature>/`，规格在 `specs/000N-*.md`。见 `docs/agents/issue-tracker.md`。
+
+### Triage labels
+
+五个 triage 角色标签：`needs-triage` / `needs-info` / `ready-for-agent` / `ready-for-human` / `wontfix`。见 `docs/agents/triage-labels.md`。
+
+### Domain docs
+
+single-context：根 `GLOSSARY.md` + `docs/adr/`。见 `docs/agents/domain.md`。
