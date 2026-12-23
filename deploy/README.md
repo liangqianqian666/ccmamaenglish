@@ -43,4 +43,34 @@ sudo docker compose logs --tail=100 gateway   # 应看到 worker 注册到 LiveK
 sudo docker inspect --format '{{.State.Health.Status}}' ccmama-gateway
 ```
 
+## 更新部署（发版）
+
+在本机（仓库根）把 `integration/child-english-base` 上已提交的代码传到服务器（只传跟踪文件，不动服务器 `.env`）：
+
+```bash
+git archive --format=tar HEAD src pyproject.toml Dockerfile docker-compose.yml .dockerignore deploy \
+  | ssh ccmama-ecs 'tar -xf - -C /opt/ccmama/english'
+```
+
+在服务器重建并重启（走 ECS 内网镜像源；依赖没变时命中缓存）：
+
+```bash
+cd /opt/ccmama/english
+sudo env PIP_INDEX_URL=http://mirrors.cloud.aliyuncs.com/pypi/simple/ \
+  PIP_TRUSTED_HOST=mirrors.cloud.aliyuncs.com \
+  APT_MIRROR=mirrors.cloud.aliyuncs.com docker compose build
+sudo docker compose up -d
+```
+
+验证：
+
+```bash
+sudo docker inspect --format '{{.State.Health.Status}}' ccmama-gateway   # healthy
+sudo docker logs --tail=20 ccmama-gateway     # 应看到 registered worker
+sudo docker exec ccmama-gateway python -c "import ccmamaenglish; print(ccmamaenglish.__version__)"
+```
+
+- 发版时把 `docker-compose.yml` 的 `image` 标签同步成 `pyproject.toml` 的版本号（如 `0.7.0`）。
+- 若改动用量上报 wire 字段（`gateway/usage.py` ↔ ccmama-cloud `usage_ingest.py`），先发 ccmama-cloud，再发网关。
+
 回滚：`sudo docker compose down`，恢复上一版代码后重新 `build && up -d`。

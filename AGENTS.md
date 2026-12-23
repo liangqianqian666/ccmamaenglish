@@ -34,7 +34,7 @@
   3. `git push origin main integration/child-english-base --tags`
 - 版本号用 SemVer（`vX.Y.Z`）；0.x 时新功能进次版本号（0.5 → 0.6），bugfix 进修订号（0.5.1）。CI `release-tag` 校验 tag 是 annotated 且等于 `v`+`pyproject` 版本；`tests/test_version.py` 守护两处版本号一致。
 
-前后端配合：网关后端与 H5 静默客户端（`web/h5/`）同仓同版本一起发；家长端/账号在私有仓 `ccmama-cloud` 独立发布。跨仓契约两处——room metadata 的 `child` 对象（向后兼容）、6 音色清单（ADR-0007，两仓各一份同步）。发版若动了这两处，发布说明要写明家长端需同步到的 commit。
+前后端配合：网关后端与 H5 静默客户端（`web/h5/`）同仓同版本一起发；家长端/账号在私有仓 `ccmama-cloud` 独立发布。跨仓契约三处——room metadata（`child` 对象与 `device_id`，向后兼容）、6 音色清单（ADR-0007，两仓各一份同步）、用量上报 wire 字段（`gateway/usage.py` ↔ ccmama-cloud `usage_ingest.py`）。发版若动了这些，发布说明要写明家长端需同步到的 commit。
 
 ## 并行开发（worktree）
 
@@ -42,6 +42,7 @@
 
 - 创建：`scripts/new-worktree.sh <name> [base-ref]`（默认从 `integration/child-english-base` 切，分支不存在则 HEAD；脚本会打印路径与收尾命令）。Claude Code 里用 `/sisi-newworktree <name>`。
 - 清理：Claude Code 里用 `/sisi-rmworktree <name>`；手动则按脚本打印的 `git worktree remove` + `git branch -d`。
+- 在 worktree 里干活时，所有 git 命令都显式 `cd .worktrees/<name>` 或 `git -C .worktrees/<name>`，别依赖当前目录（并行命令容易跑错到主检出）。
 
 ## 约定
 
@@ -52,7 +53,7 @@
 - 测试只用假事件源 / 注入的时钟、sleep、speaker、publisher 驱动 seam，不碰真实 LiveKit、网络或等待。共享假实现（`FakeEngine` / `RecordingLogger` / `FixedClock` / `Speaker` / `EndRequester` / `RecordingPublisher` / `ManualSleep`）放 `tests/support/fakes.py`，不要在各测试文件重复定义。
 - 新 Profile 能力走 `profiles/base.py` 的可选 Protocol（`*Aware` / `SessionIdentity`），不并入 `AgentProfile`，保持 Stub/Echo 的 `isinstance` 兼容；清单以 `profiles/base.py` 为准。
 - 加/改音色：网关 `profiles/child_english/voice_config.py` 与私有家长端仓 `ccmama-cloud` 的 `config.py` 各有一份 6 音色清单，两边同步（ADR-0007）。
-- 家长端页面与账号在私有仓 `ccmama-cloud`；会话上下文经 room metadata 的 `child` 对象传入网关。
+- 家长端页面与账号在私有仓 `ccmama-cloud`；会话上下文经 room metadata（`child`、`device_id`）传入网关。
 
 ## Agent skills
 
