@@ -7,7 +7,8 @@ The cloud token service writes one JSON document into the room metadata::
       "account_id": "…",
       "device_id": "…",
       "child": {"profile_id": "…", "name": "…", "age": 5,
-                "interests": […], "voice_id": "longxing_v3"},
+                "interests": […], "voice_id": "longxing_v3",
+                "memo": {"topics": […], "words": […]}},
       "limits": {"session_cap_seconds": 1800, "daily_remaining_seconds": 7200}
     }
 
@@ -23,7 +24,13 @@ import logging
 from dataclasses import dataclass
 from typing import Any
 
-from ..profiles.base import ChildProfileInfo
+from ..profiles.base import (
+    MEMO_MAX_ITEM_CHARS,
+    MEMO_MAX_TOPICS,
+    MEMO_MAX_WORDS,
+    ChildMemo,
+    ChildProfileInfo,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -131,7 +138,32 @@ def _parse_child(raw: Any) -> ChildProfileInfo:
         age=age,
         interests=interests,
         voice_id=_optional_str(raw.get("voice_id")) or "",
+        memo=_parse_memo(raw.get("memo")),
     )
+
+
+def _parse_memo(raw: Any) -> ChildMemo:
+    """Parse the Session Memo; bad fields degrade to empty, never raise."""
+    if not isinstance(raw, dict):
+        return ChildMemo()
+    return ChildMemo(
+        topics=_parse_memo_items(raw.get("topics"), MEMO_MAX_TOPICS),
+        words=_parse_memo_items(raw.get("words"), MEMO_MAX_WORDS),
+    )
+
+
+def _parse_memo_items(raw: Any, limit: int) -> tuple[str, ...]:
+    if not isinstance(raw, list):
+        return ()
+    items: list[str] = []
+    for entry in raw:
+        text = _optional_str(entry)
+        if text is None:
+            continue
+        items.append(text[:MEMO_MAX_ITEM_CHARS])
+        if len(items) >= limit:
+            break
+    return tuple(items)
 
 
 def _optional_positive_seconds(value: Any) -> float | None:

@@ -48,6 +48,10 @@ _Avoid_: phase, mode（mode 专指 immersion / scaffolding）, bridge, lesson
 网关对待教练回复的方式：原样说出、记录其 Level 适配度，或仅在离线实验中改写。
 _Avoid_: 线上约束执行
 
+**Session Memo**（上次会话摘要）：
+某个 Child Profile 最近一次会话的规则提取小摘要——最后一个 Child Topic（不含 Seed Theme）与最多 5 个孩子说过的英文词；不含孩子原话句子、AI 回复或音频。只作下次开场 warm-up 阶段的不确定口吻软提示，可被监护人清空。
+_Avoid_: 记忆, 历史对话, 聊天记录, 对话存档
+
 ## Voice
 
 **Voice**：

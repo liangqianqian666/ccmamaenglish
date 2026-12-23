@@ -79,6 +79,34 @@ def validate_level(level: int) -> None:
         )
 
 
+#: Session Memo limits shared by the cloud contract, gateway parsing and the
+#: profile extraction (see specs/0007-session-memo.md).
+MEMO_MAX_TOPICS = 1
+MEMO_MAX_WORDS = 5
+MEMO_MAX_ITEM_CHARS = 32
+
+
+@dataclass(frozen=True)
+class ChildMemo:
+    """Session Memo: a tiny, rule-extracted hint from the previous session.
+
+    ``topics`` is the last Child Topic (never a Seed Theme) and ``words`` are a
+    few English words the child said. It carries no child sentences, AI replies
+    or audio, and is only a soft hint for the warm-up prompt.
+    """
+
+    topics: tuple[str, ...] = ()
+    words: tuple[str, ...] = ()
+
+    @property
+    def is_empty(self) -> bool:
+        return not self.topics and not self.words
+
+    def as_wire(self) -> dict[str, list[str]]:
+        """The cross-repo JSON shape (``child.memo`` / ``session_memo``)."""
+        return {"topics": list(self.topics), "words": list(self.words)}
+
+
 @dataclass(frozen=True)
 class ChildProfileInfo:
     """Child identity carried by the session context.
@@ -93,6 +121,8 @@ class ChildProfileInfo:
     interests: tuple[str, ...] = ()
     #: Parent-selected voice id (empty = no choice; profile uses its default).
     voice_id: str = ""
+    #: Session Memo from the previous session (empty = none / not remembered).
+    memo: ChildMemo = ChildMemo()
 
 
 @dataclass(frozen=True)
@@ -337,6 +367,17 @@ class ParentReportAware(Protocol):
     """Optional: builds the parent report when the session ends."""
 
     def build_parent_report(self) -> dict[str, object]: ...
+
+
+@runtime_checkable
+class SessionMemoAware(Protocol):
+    """Optional: extracts the Session Memo at session end (specs/0007).
+
+    The gateway attaches the returned ``{"topics": [...], "words": [...]}``
+    to the Usage Record as ``session_memo`` only when it is non-empty.
+    """
+
+    def build_session_memo(self) -> dict[str, list[str]]: ...
 
 
 @runtime_checkable

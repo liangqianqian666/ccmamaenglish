@@ -9,12 +9,13 @@ computed from a configurable price table and clearly marked as an estimate.
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Final, Literal, TypedDict
 
 from .._util import env_float
+from ..profiles.base import MEMO_MAX_TOPICS, MEMO_MAX_WORDS
 from .session_context import SessionContext
 
 #: Why a session ended. Shared wire contract with the cloud ingestion
@@ -44,18 +45,12 @@ class LLMUsageRecord(TypedDict):
     completion_tokens: int
 
 
-class UsageRecord(TypedDict):
-    """The JSON-serializable per-session Usage Record (see GLOSSARY).
+class SessionMemoRecord(TypedDict):
+    topics: list[str]
+    words: list[str]
 
-    ``wasted_generation_count`` is the number of preemptive reply generations
-    that never landed as a finalized reply (ADR-0010). ``wasted_generation_tokens_estimated``
-    estimates their cost as billed LLM completion tokens minus the tokens in
-    finalized replies (rough charset estimate, clamped at zero); both are
-    best-effort and reported with the rest of the Usage Record once per
-    session. ``device_id`` is the client device from room metadata
-    (``account_id`` + ``device_id`` identifies the device); empty in local mode.
-    """
 
+class _UsageRecordRequired(TypedDict):
     session_id: str
     account_id: str
     device_id: str
@@ -71,6 +66,23 @@ class UsageRecord(TypedDict):
     estimated_cost_cny: float
     wasted_generation_count: int
     wasted_generation_tokens_estimated: int
+
+
+class UsageRecord(_UsageRecordRequired, total=False):
+    """The JSON-serializable per-session Usage Record (see GLOSSARY).
+
+    ``wasted_generation_count`` is the number of preemptive reply generations
+    that never landed as a finalized reply (ADR-0010). ``wasted_generation_tokens_estimated``
+    estimates their cost as billed LLM completion tokens minus the tokens in
+    finalized replies (rough charset estimate, clamped at zero); both are
+    best-effort and reported with the rest of the Usage Record once per
+    session. ``device_id`` is the client device from room metadata
+    (``account_id`` + ``device_id`` identifies the device); empty in local mode.
+    ``session_memo`` is the optional Session Memo (specs/0007); the key is
+    absent when the session produced nothing worth remembering.
+    """
+
+    session_memo: SessionMemoRecord
 
 PRICE_LLM_INPUT_ENV = "CC_PRICE_LLM_INPUT_PER_1K"
 PRICE_LLM_OUTPUT_ENV = "CC_PRICE_LLM_OUTPUT_PER_1K"
@@ -152,6 +164,7 @@ class UsageTracker:
         self._tts_characters = 0
         self._wasted_generation_count = 0
         self._wasted_generation_tokens_estimated = 0
+        self._session_memo: SessionMemoRecord | None = None
         self._ended_at: float | None = None
         self._end_reason: EndReason = END_COMPLETED
 
@@ -179,6 +192,20 @@ class UsageTracker:
             0, int(tokens_estimated)
         )
 
+    def record_session_memo(
+        self, *, topics: Sequence[str], words: Sequence[str]
+    ) -> None:
+        """Store the Session Memo; empty input means the key is not sent."""
+        cleaned_topics = [t for t in topics if t][:MEMO_MAX_TOPICS]
+        cleaned_words = [w for w in words if w][:MEMO_MAX_WORDS]
+        if not cleaned_topics and not cleaned_words:
+            self._session_memo = None
+            return
+        self._session_memo = {
+            "topics": cleaned_topics,
+            "words": cleaned_words,
+        }
+
     def mark_ended(self, at: float, reason: EndReason) -> None:
         if self._ended_at is not None:
             return
@@ -194,7 +221,7 @@ class UsageTracker:
             asr_seconds=self._asr_seconds,
             tts_characters=self._tts_characters,
         )
-        return {
+        record: UsageRecord = {
             "session_id": self._session_id,
             "account_id": self._context.account_id or "",
             "device_id": self._context.device_id or "",
@@ -216,6 +243,9 @@ class UsageTracker:
                 self._wasted_generation_tokens_estimated
             ),
         }
+        if self._session_memo is not None:
+            record["session_memo"] = self._session_memo
+        return record
 
 
 def llm_token_totals(model_usage: Iterable[Any]) -> tuple[int, int]:

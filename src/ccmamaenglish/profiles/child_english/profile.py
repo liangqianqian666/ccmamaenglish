@@ -35,6 +35,7 @@ from ..._util import WORD_RE, env_int
 from ..base import (
     MAX_LEVEL,
     MIN_LEVEL,
+    ChildMemo,
     ChildProfileInfo,
     ConstraintCard,
     GuardMode,
@@ -45,6 +46,7 @@ from ..base import (
     validate_level,
 )
 from .constraint_cards import ConstraintBook, load_constraint_book
+from .memo import extract_session_memo, format_memo_hint
 from .report import (
     ReportInput,
     ReportTurn,
@@ -240,6 +242,7 @@ class ChildEnglishProfile:
         self._book = constraint_book or load_constraint_book()
         self._child_name = child_profile.name.strip() if child_profile else ""
         self._interests = child_profile.interests if child_profile else ()
+        self._memo = child_profile.memo if child_profile else ChildMemo()
         child_age = child_profile.age if child_profile else None
         self._age = _resolve_age(age, child_age)
         # Validate age even when an override pins the level: a bad age in the
@@ -623,6 +626,22 @@ class ChildEnglishProfile:
         logger.info("parent exit -> goodbye")
         return self._goodbye_instruction()
 
+    def build_session_memo(self) -> dict[str, list[str]]:
+        """Rule-extracted Session Memo for the next session (specs/0007).
+
+        Only FLUENT child turns contribute words, and only the last Child Topic
+        (never the Seed Theme) is remembered. No model call, no raw sentences.
+        """
+        fluent_texts = [
+            turn.transcript
+            for turn in self._signals.turns
+            if turn.signal is TurnSignal.FLUENT
+        ]
+        return extract_session_memo(
+            child_topic=self._topics.child_topic,
+            fluent_transcripts=fluent_texts,
+        )
+
     def build_parent_report(self) -> dict[str, object]:
         """Build the single JSON parent-report snapshot for this session.
 
@@ -914,6 +933,7 @@ class ChildEnglishProfile:
             f"{max_words} words.",
         ]
         self._append_child_name_hint(lines, when="warmly when you greet them")
+        self._append_memo_hint(lines)
         return "\n".join(lines)
 
     def _conversation_prompt(self, level: int, max_words: int) -> str:
@@ -937,6 +957,12 @@ class ChildEnglishProfile:
                 f"{self._topics.seed_topic}."
             )
         return "\n".join(lines)
+
+    def _append_memo_hint(self, lines: list[str]) -> None:
+        """Add the Session Memo soft hint; warm-up prompt only, never later."""
+        hint = format_memo_hint(self._memo)
+        if hint:
+            lines.append(hint)
 
     def _append_child_name_hint(self, lines: list[str], *, when: str) -> None:
         """Add the active-child name hint shared by both prompt stages."""

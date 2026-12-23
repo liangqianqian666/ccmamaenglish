@@ -71,6 +71,7 @@ from ..profiles.base import (
     SessionCapWarningAware,
     SessionIdentity,
     SessionLifecycleConfig,
+    SessionMemoAware,
     TurnInstruction,
     Utterance,
     Voice,
@@ -762,6 +763,7 @@ class GatewayAgent(Agent):
         self._profile_ended = True
         self._cancel_session_cap_watch()
         self._profile.on_session_end()
+        self._record_session_memo()
         self._usage.mark_ended(self._clock(), self._end_reason)
         self._usage_record = self._usage.build()
         logger.info(
@@ -773,6 +775,16 @@ class GatewayAgent(Agent):
         )
         self._start_usage_report()
         return self.persist_parent_report()
+
+    def _record_session_memo(self) -> None:
+        """Attach the profile's optional Session Memo to the Usage Record."""
+        if not isinstance(self._profile, SessionMemoAware):
+            return
+        memo = self._profile.build_session_memo()
+        self._usage.record_session_memo(
+            topics=memo.get("topics", ()),
+            words=memo.get("words", ()),
+        )
 
     def _start_usage_report(self) -> None:
         """Send the Usage Record once, fire-and-forget, when a loop is running."""
