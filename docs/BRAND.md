@@ -78,6 +78,6 @@ CSS 变量定义在 `web/h5/index.html` 的 `:root` 里；家长端（私有仓 
 - **品牌资产不随上述许可证授权**：CCmama 名称、wordmark / logo、角色形象及本仓库 `web/h5/assets/` 下的图片归作者（Sisi，2026）所有，保留所有权利。允许在未修改的本仓库副本中用于个人非商业学习与评估；**未经作者书面许可，不得商用、二次分发、修改或用于其他产品与服务**（详见 `NOTICE`）。
 - 源图由 CCmama 作者用豆包生成，右下角的「豆包 AI 生成」水印已全部用局部平滑补全处理掉（含主 logo `ccmama-logo-lockup-primary.png`）。源图只放本地 `brand/`（gitignore），不进公开仓库，仓库里只保留 `web/h5/assets/` 下已裁切、透明底的页面派生图。
 - 主对话页主 logo 使用与其余角色图一致的服装（浅蓝围巾 + 橙色开衫）；`ccmama-logo-lockup-cream-disc.png` 是同款服装的另一版圆底徽章 + 字标备选。
-- 字标两个 `a` 字形已统一为单层 a：三张锁版、`ccmama-wordmark-crescent.png`、`ccmama-character-reading-tablet.png`、`ccmama-poster-moon-mic.png` 与派生 `ccmama-wordmark.png` 的词尾 `a` 已由生成遗留的双层 a 换成与第一个 `a` 相同的单层字形（词距按第一个 `a`→`m` 对齐）。再生成或重裁字标时保持两个 `a` 一致（`tests/test_brand_wordmark.py` 守护派生图的尺寸与两个 `a` 的像素一致），并同步家长端与 baby-balloon-game 的副本。
+- 字标两个 `a` 字形已统一为单层 a：三张锁版、`ccmama-wordmark-crescent.png`、`ccmama-character-reading-tablet.png`、`ccmama-poster-moon-mic.png` 与派生 `ccmama-wordmark.png` 的词尾 `a` 已由生成遗留的双层 a 换成与第一个 `a` 相同的单层字形（词距按第一个 `a`→`m` 对齐）。再生成或重裁字标时保持两个 `a` 一致（`tests/test_brand_wordmark.py` 守护派生图的尺寸与两个 `a` 的像素一致），并同步家长端与 freegame 的副本。
 - 改字标字形：从同一张图原位复制第一个 `a` 的矩形原像素贴到词尾 `a` 的位置（不要重新抠 alpha 再合成，会糊），被盖住的旧字形区域用左右两侧背景色按行插值填平。
 - 新增页面需要角色图时：从本地 `brand/` 选图 → 裁到只含需要的部分 → 去背景 / 透明化 → 按 2x 显示尺寸导出到该页面的 `assets/` → 在本文件登记一行。
