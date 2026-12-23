@@ -16,3 +16,9 @@ else
 fi
 "$PYTEST" -q
 "$MYPY" src
+
+# 审核敏感词拦截（全工作区，规则见 ~/sisiprojects/CLAUDE.md）
+CHECKER="$HOME/sisiprojects/check-banned-words.sh"
+if [ -x "$CHECKER" ]; then
+  "$CHECKER" || exit 1
+fi
