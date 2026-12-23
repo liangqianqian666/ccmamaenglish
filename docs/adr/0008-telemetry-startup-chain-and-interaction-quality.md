@@ -10,7 +10,7 @@ Accepted（2026-12-19）
 
 现状事实：
 
-- **回答速度**已有逐轮采集：`gateway/metrics.py` 的 `TurnLatencyCollector` 从 LiveKit `ChatMessage.metrics` 取 `e2e_latency`（TTFT）、`llm_node_ttft`、ASR/TTS 分项，滚动 20 轮打分布，并喂 `avg_response_latency_ms` 进家长报告。但只写 `logger.info`，**无落库 / 聚合 / 告警**。
+- **回答速度**已有逐轮采集：`gateway/metrics.py` 的 `TurnLatencyCollector` 从 LiveKit `ChatMessage.metrics` 取 `e2e_latency`（TTFT）、`llm_node_ttft`、ASR/TTS 分项，滚动 20 轮打分布，并喂 `avg_response_latency_ms` 进会话报告。但只写 `logger.info`，**无落库 / 聚合 / 告警**。
 - **启动链路是盲区**：问候语是 `on_enter` 里 `add_to_chat_ctx=False` 的主动语音（`_say_proactive` → `session.say`），不走 `ChatMessage.metrics`，所以现有采集器测不到启动。`web/h5/index.html` 客户端没有任何时间标记。
 - **客户端启动段采不到**：`页面加载 → 点开始 → fetch('/token') → WebRTC 建连` 发生在连上房间**之前**、且都在浏览器里，网关日志没有这些事件。这些时间戳在连上房间前没有通道能出去（唯一出路是 `sendBeacon` POST 一个新端点）。
 - **打断**只有 `TurnLatency.interrupted` 布尔 + `AgentFalseInterruptionEvent`（False Interruption 恢复），没有可量化的「自然」指标。
@@ -37,6 +37,6 @@ Accepted（2026-12-19）
 - `web/h5/index.html` 增加打点与 telemetry 消息发送；改前须读 `tests/test_h5_demo.py`，遵守静默屏契约（无 `requestAnimationFrame` / `innerHTML` 等约束）。
 - `gateway/parent_channel.py` 增加 telemetry 消息类型（或旁路处理），与现有 `parse_parent_command` 的 EXIT / LEVEL_ADJUST 并存。
 - 网关新增启动 span 打点与「启动链路」合并日志；客户端 span 与网关 span 按 `session_id` 对齐。
-- 打断自然度两个信号接入日志 / 家长报告，`avg_response_latency_ms` 继续复用现有 TTFT 采集。
+- 打断自然度两个信号接入日志 / 会话报告，`avg_response_latency_ms` 继续复用现有 TTFT 采集。
 - 后续演进：把这些结构化 `extra` 字段接到日志采集器即可出仪表盘 / 告警，无需改动埋点本身。
 - GLOSSARY 新增「Startup Chain / Barge-in Naturalness / False Interruption」三个词。

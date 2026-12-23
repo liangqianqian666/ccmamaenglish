@@ -6,7 +6,7 @@ Accepted（2026-12-19，tag `v0.4.0` 起生效；此前 `v0.1.0`–`v0.3.0` 已�
 
 ## Context
 
-项目已在公开仓库（`liangqianqian666/ccmamaenglish`）发布了 `v0.1.0`–`v0.3.0` 三个 Apache-2.0 版本；商业规划把壁垒放在托管服务（私有仓 `ccmama-cloud`）、课程内容、家长功能与品牌上。作者不希望他人把代码直接商用，也不希望 CCmama 品牌形象（名称、logo、角色形象）被商用。
+项目已在公开仓库（`liangqianqian666/ccmamaenglish`）发布了 `v0.1.0`–`v0.3.0` 三个 Apache-2.0 版本；商业规划把壁垒放在托管服务（私有仓 `ccmama-cloud`）、课程内容、监护人功能与品牌上。作者不希望他人把代码直接商用，也不希望 CCmama 品牌形象（名称、logo、角色形象）被商用。
 
 ## Decision
 

@@ -1,10 +1,10 @@
 # CCmama 品牌资产
 
-孩子端 H5 与后续家长端 / 启动页 / 二维码页共用的视觉规范与素材。改界面、画新图、加页面前先看这里；不要在代码里散落新的色值或未命名的角色图。
+孩子端 H5 与后续账号端 / 启动页 / 二维码页共用的视觉规范与素材。改界面、画新图、加页面前先看这里；不要在代码里散落新的色值或未命名的角色图。
 
 ## 色彩
 
-CSS 变量定义在 `web/h5/index.html` 的 `:root` 里；家长端（私有仓 `ccmama-cloud`）的 `templates/base.html` 与 `templates/chat.html` 用同一套变量名与色值（跨仓各一份，改色要两边同步）。孩子端与家长端都只有单页内联样式，暂不抽共享 `brand.css`。
+CSS 变量定义在 `web/h5/index.html` 的 `:root` 里；账号端（私有仓 `ccmama-cloud`）的 `templates/base.html` 与 `templates/chat.html` 用同一套变量名与色值（跨仓各一份，改色要两边同步）。孩子端与账号端都只有单页内联样式，暂不抽共享 `brand.css`。
 
 | 变量 | 色值 | 用途 |
 | --- | --- | --- |
@@ -20,13 +20,13 @@ CSS 变量定义在 `web/h5/index.html` 的 `:root` 里；家长端（私有仓 
 | `--paper` | `#fffdf8` | 卡片 / 气泡底 |
 | `--cream-light` | `#fffaf0` | 下方对话 sheet 底 |
 | 奶油页面底 | `#fff4de`（渐变 `#fff0d3 → #fff4de → #fff8e8`） | 页面背景 |
-| `--muted` | `#4a5b7a` | 次要文字（家长端说明、表格表头、提示） |
+| `--muted` | `#4a5b7a` | 次要文字（账号端说明、表格表头、提示） |
 | `--cream-line` | `#e9d6b4` | 底部抽屉上沿、表格分隔线（暖色线） |
 | `--track` | `#f3e7cf` | 用量条 / 进度条轨道 |
 | `--error-bg` / `--error-fg` | `#fff1ef` / `#a4372a` | 错误与危险操作提示（配 `--orange-deep` 描边） |
 | 黑板色（仅图内使用） | `--teal: #1f4f63`、`--teal-deep: #163d4c`、粉笔字 `#fff3c4` | 黑板场景图与未来课堂向界面 |
 
-渐变端点与装饰色沿用核心色阶，不另立新色：主按钮浅端 `#f9b877`（橙）、家长端 hero 顶 `#164485`（深蓝）、月亮圆点外圈 `#f8d978`（黄）、难度星 `#f2b73d`（黄）。
+渐变端点与装饰色沿用核心色阶，不另立新色：主按钮浅端 `#f9b877`（橙）、账号端 hero 顶 `#164485`（深蓝）、月亮圆点外圈 `#f8d978`（黄）、难度星 `#f2b73d`（黄）。
 
 深蓝描边是这套形象的核心识别，不要改用黑/灰描边；角色图自带描边，界面控件用 CSS 描边与之匹配。
 
@@ -37,7 +37,7 @@ CSS 变量定义在 `web/h5/index.html` 的 `:root` 里；家长端（私有仓 
 - 圆角：药丸 999px；气泡 16–22px；卡片 / 面板 22–26px。
 - 投影：贴纸风硬投影（`0 3px 0 var(--navy-shadow)`；主按钮 `0 7px 0 var(--navy-deep)`），不用柔和弥散大阴影。
 - 动效：孩子屏是「静默屏」（见 `DESIGN_PRINCIPLES.md`），空闲页面不做动画，不用 `@keyframes` / `requestAnimationFrame`；其他页面可以加动效，但不改角色比例和配色。
-- 文案：孩子听到的角色叫 **CC**；品牌 / 应用名 **CCmama**；家长监督控件沿用 `web/h5/index.html` 里的既有叫法（当前难度、难度−、难度＋、退出聊天、隐藏文本 / 显示文本）。
+- 文案：孩子听到的角色叫 **CC**；品牌 / 应用名 **CCmama**；监督控件沿用 `web/h5/index.html` 里的既有叫法（当前难度、难度−、难度＋、退出聊天、隐藏文本 / 显示文本）。
 
 ## 素材目录
 
@@ -65,7 +65,7 @@ CSS 变量定义在 `web/h5/index.html` 的 `:root` 里；家长端（私有仓 
 
 ### 页面派生图 `web/h5/assets/`
 
-页面只引用这里裁好、透明底、2x 大小的派生图；不要把 `brand/` 源图直接挂进页面。家长端私有仓把 `ccmama-emblem.png` / `ccmama-wordmark.png` 原样拷贝在 `src/ccmama_cloud/static/brand/` 引用，`../freegame/assets/brand/` 也各有一份原样拷贝；源头仍是这里。
+页面只引用这里裁好、透明底、2x 大小的派生图；不要把 `brand/` 源图直接挂进页面。账号端私有仓把 `ccmama-emblem.png` / `ccmama-wordmark.png` 原样拷贝在 `src/ccmama_cloud/static/brand/` 引用，`../freegame/assets/brand/` 也各有一份原样拷贝；源头仍是这里。
 
 | 文件 | 尺寸 | 来源与用途 |
 | --- | --- | --- |
@@ -78,6 +78,6 @@ CSS 变量定义在 `web/h5/index.html` 的 `:root` 里；家长端（私有仓 
 - **品牌资产不随上述许可证授权**：CCmama 名称、wordmark / logo、角色形象及本仓库 `web/h5/assets/` 下的图片归作者（Sisi，2026）所有，保留所有权利。允许在未修改的本仓库副本中用于个人非商业学习与评估；**未经作者书面许可，不得商用、二次分发、修改或用于其他产品与服务**（详见 `NOTICE`）。
 - 源图由 CCmama 作者用豆包生成，右下角的「豆包 AI 生成」水印已全部用局部平滑补全处理掉（含主 logo `ccmama-logo-lockup-primary.png`）。源图只放本地 `brand/`（gitignore），不进公开仓库，仓库里只保留 `web/h5/assets/` 下已裁切、透明底的页面派生图。
 - 主对话页主 logo 使用与其余角色图一致的服装（浅蓝围巾 + 橙色开衫）；`ccmama-logo-lockup-cream-disc.png` 是同款服装的另一版圆底徽章 + 字标备选。
-- 字标两个 `a` 字形已统一为单层 a：三张锁版、`ccmama-wordmark-crescent.png`、`ccmama-character-reading-tablet.png`、`ccmama-poster-moon-mic.png` 与派生 `ccmama-wordmark.png` 的词尾 `a` 已由生成遗留的双层 a 换成与第一个 `a` 相同的单层字形（词距按第一个 `a`→`m` 对齐）。再生成或重裁字标时保持两个 `a` 一致（`tests/test_brand_wordmark.py` 守护派生图的尺寸与两个 `a` 的像素一致），并同步家长端与 freegame 的副本。
+- 字标两个 `a` 字形已统一为单层 a：三张锁版、`ccmama-wordmark-crescent.png`、`ccmama-character-reading-tablet.png`、`ccmama-poster-moon-mic.png` 与派生 `ccmama-wordmark.png` 的词尾 `a` 已由生成遗留的双层 a 换成与第一个 `a` 相同的单层字形（词距按第一个 `a`→`m` 对齐）。再生成或重裁字标时保持两个 `a` 一致（`tests/test_brand_wordmark.py` 守护派生图的尺寸与两个 `a` 的像素一致），并同步账号端与 freegame 的副本。
 - 改字标字形：从同一张图原位复制第一个 `a` 的矩形原像素贴到词尾 `a` 的位置（不要重新抠 alpha 再合成，会糊），被盖住的旧字形区域用左右两侧背景色按行插值填平。
 - 新增页面需要角色图时：从本地 `brand/` 选图 → 裁到只含需要的部分 → 去背景 / 透明化 → 按 2x 显示尺寸导出到该页面的 `assets/` → 在本文件登记一行。

@@ -26,5 +26,5 @@ Child Topic 是一个粘性标签：只在孩子显式引入话题时更新，�
 - `noncompliant` 计数不再代表失败，只表示回复未命中预设句型。
 - `topic_hint` 与 `reprompt` 需要区分 Child Topic 与 Seed Theme；有 Child Topic 时不得用活动池主题覆盖。
 - Conversation Stage 简化为 warm-up 与 conversation；不再保留 bridge/lesson 作为独立阶段。
-- 家长报告应从"句型命中"转向词汇暴露、输入复杂度、孩子主动话题次数等指标。
+- 会话报告应从"句型命中"转向词汇暴露、输入复杂度、孩子主动话题次数等指标。
 - 语言难度仍由 prompt 引导；网关的 Guard 只观测，不在线上改写。

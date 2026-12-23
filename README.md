@@ -16,8 +16,8 @@
 - **票 02 管线 + AgentProfile seam**：链式语音管线已跑通（合成房间端到端验证），网关只依赖
   `AgentProfile` 抽象；`StubProfile` + 假事件源测试 harness 已就位。
 - **票 03–11 核心业务链路**：保守打断 + 逐轮 TTFT、L1–L5 约束卡、音色与语速标定、信号分类、
-  家长手动难度（ADR-0004）、网关侧约束校验 + 一次重写、孩子主导话题 + 4 活动池、三级支架、
-  会话生命周期、家长报告与状态序列化。全部通过 `AgentProfile` seam 做音频/网络无关的离线测试
+  手动难度（ADR-0004）、网关侧约束校验 + 一次重写、孩子主导话题 + 4 活动池、三级支架、
+  会话生命周期、会话报告与状态序列化。全部通过 `AgentProfile` seam 做音频/网络无关的离线测试
   （`424 passed`）；真机与试听项见票索引。
 - **票 12 静默屏 H5 孩子端（Demo）**：单文件页面 + 同源 `/token` 签发已实现并由离线测试覆盖；
   真机扫码、麦克风授权与真实对话仍待人工验收。
@@ -201,7 +201,7 @@ AGENT_PROFILE=ccmamaenglish.profiles.echo:EchoProfile
 - **打断自然度**：`agent_false_interruption.resumed=True` 计一次 False Interruption
   （日志 `false interruption`）；真打断在 `on_barge_in` 提交时记录从孩子开口到 AI 停止说话的
   响应时间（日志 `barge-in response`；仅在观测到 agent 停声事件时计入，未观测到则不进入均值）。
-  两项都进入家长报告 `metrics`：
+  两项都进入会话报告 `metrics`：
   `false_interruption_count`、`barge_in_count`、`avg_barge_in_response_ms`。
 
 ## H5 孩子端（静默屏 Demo）
@@ -261,7 +261,7 @@ qrencode -t ANSIUTF8 "https://<tunnel-host>/?k=<CC_H5_GATE>"
 
 Token 端点行为：每次请求签发一个 **15 分钟**、加入一个**新生成的房间**（每次 `/token` 都换房间名，
 这样每次开始/刷新都会派发新的 agent 会话）、`can_publish_sources=["microphone"]`、
-`can_publish_data=True`（家长监督区的数据通道）的 token。房间和 identity 全部由服务端
+`can_publish_data=True`（监督区的数据通道）的 token。房间和 identity 全部由服务端
 生成，客户端传 `room` / `identity` 参数会被忽略，也不返回 CORS 头。设置 `CC_H5_GATE` 后，
 `/token` 必须带匹配的 `?k=`（共享口令，不是账号体系；Demo 结束请关闭隧道）。可选变量：
 `CC_H5_HOST`（默认 `127.0.0.1`）、`CC_H5_PORT`（默认 `8000`）、`CC_H5_CERT` / `CC_H5_KEY`（同时
@@ -277,7 +277,7 @@ Token 端点行为：每次请求签发一个 **15 分钟**、加入一个**新�
 - [ ] 顶部一排「当前难度 / 难度− / 难度＋」，下半屏转写滚动区实时出现「User（会话上下文有孩子名字时显示名字）/ CC」对照；
       难度± 生效并在网关日志留下 `level parent_adjust: X -> Y`。
 - [ ] 转写区右上角「隐藏文本 / 显示文本」开关可收起/恢复滚动区。
-- [ ] 从家长端页面跳入时（有 `document.referrer`）顶部出现「退出聊天」，点后 AI 告别、断开并回到上一页；
+- [ ] 从账号端页面跳入时（有 `document.referrer`）顶部出现「退出聊天」，点后 AI 告别、断开并回到上一页；
       扫码独立打开时该按钮不显示。
 - [ ] 静止画面不闪烁。
 - [ ] 演示时关闭 iPhone 自动锁屏（或 Guided Access）、静音拨片关闭、音量调高。
@@ -328,7 +328,7 @@ tests/
   support/             # 假事件源测试 harness
 tools/
   h5_demo.py           # 票 12：静态页 + 同源 /token（stdlib server）
-  demo_evidence.py     # 票 13：合成证据 + 家长报告（非 live，不测延迟）
+  demo_evidence.py     # 票 13：合成证据 + 会话报告（非 live，不测延迟）
 docs/
   DEMO.md              # 票 13：5 分钟录制操作手册
   BRAND.md             # 品牌色板、logo 与人物素材规范

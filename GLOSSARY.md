@@ -9,7 +9,7 @@ CCmamaEnglish 是一个面向 3–6 岁儿童的无屏英语语音教练。本�
 _Avoid_: 教学目标, 句型清单, difficulty target
 
 **Level Ceiling**：
-由 Level 决定的复杂度上限；老师可以说得更简单，但不能超过。
+由 Level 决定的复杂度上限；教练可以说得更简单，但不能超过。
 _Avoid_: 必须命中的句型, 固定脚本
 
 **Child Topic**：
@@ -33,7 +33,7 @@ _Avoid_: drill, 强制输出, target practice
 _Avoid_: drill turn
 
 **Transcript**：
-孩子一句话被 ASR 最终定稿的原文；家长面板按「孩子原话 + AI 回复」成对显示，报告只含定稿内容。
+孩子一句话被 ASR 最终定稿的原文；进度面板按「孩子原话 + AI 回复」成对显示，报告只含定稿内容。
 _Avoid_: 识别文本, 识别到的语言, 识别结果, 原话
 
 **Interim Transcript**：
@@ -45,13 +45,13 @@ warm-up 或 conversation 两者之一；决定下一句回复的语气与教学�
 _Avoid_: phase, mode（mode 专指 immersion / scaffolding）, bridge, lesson
 
 **Guard Mode**：
-网关对待老师回复的方式：原样说出、记录其 Level 适配度，或仅在离线实验中改写。
+网关对待教练回复的方式：原样说出、记录其 Level 适配度，或仅在离线实验中改写。
 _Avoid_: 线上约束执行
 
 ## Voice
 
 **Voice**：
-Child Profile 选定的 CosyVoice 系统音色（成年女声或童声），决定孩子听到的声音；家长可在档案中更改，默认龙星。Voice 不影响 Level 与语速映射。
+Child Profile 选定的 CosyVoice 系统音色（成年女声或童声），决定孩子听到的声音；监护人可在档案中更改，默认龙星。Voice 不影响 Level 与语速映射。
 _Avoid_: 声线, 角色声音, 音频模型
 
 ## Interaction Quality
@@ -79,21 +79,21 @@ _Avoid_: 失败生成, 空转, 无效生成
 ## Parent Supervision
 
 **Parent Panel**：
-孩子屏一级界面上的家长监督区：顶部当前难度、难度±、退出聊天（从上一页跳入时才显示），下半屏转写滚动区（带隐藏开关）；与运营方「管理后台」是两回事。
-_Avoid_: 家长控制台, 家长后台, 家长模式
+孩子屏一级界面上的监督区：顶部当前难度、难度±、退出聊天（从上一页跳入时才显示），下半屏转写滚动区（带隐藏开关）；与运营方「管理后台」是两回事。
+_Avoid_: 监护人控制台, 账号后台, 监护人模式
 
 **Feedback**：
-家长对产品或会话的主动文字反馈；绑定 Parent Account，可选关联 Child Profile 与最近一次会话，可附家长**手动粘贴**的对话内容片段（`content_snippet`，不由系统自动采集转写或音频）。
+监护人对产品或会话的主动文字反馈；绑定 Parent Account，可选关联 Child Profile 与最近一次会话，可附监护人**手动粘贴**的对话内容片段（`content_snippet`，不由系统自动采集转写或音频）。
 _Avoid_: 工单, 投诉, 反馈报告
 
 **Feedback Category**：
-家长提交 Feedback 时可选、默认「其他」的轻量归类，首版为声音/卡顿、听不懂/难度、内容/话题、其他；存文本、不做硬枚举约束。
+监护人提交 Feedback 时可选、默认「其他」的轻量归类，首版为声音/卡顿、听不懂/难度、内容/话题、其他；存文本、不做硬枚举约束。
 _Avoid_: 反馈类型, 标签, 优先级
 
 ## Account & Entitlement
 
 **Parent Account**：
-用手机号注册的家长账户；持有会员权益，其下的对话用量汇总到账号。
+用手机号注册的监护人账户；持有会员权益，其下的对话用量汇总到账号。
 _Avoid_: 用户, admin, 幼儿园账号
 
 **Child Profile**：

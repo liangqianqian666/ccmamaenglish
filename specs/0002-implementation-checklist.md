@@ -1,4 +1,4 @@
-# 实现级待定项清单：家长报告字段 + CosyVoice 音色/语速表
+# 实现级待定项清单：会话报告字段 + CosyVoice 音色/语速表
 
 > 状态：可执行清单 ｜ 模式：纯本地开发（无外部 tracker）
 > 关联：`ARCHITECTURE.md` §7 ｜ `specs/0001-base-skeleton.md`
@@ -10,9 +10,9 @@
 
 ---
 
-## Part A · 家长报告结构化字段
+## Part A · 会话报告结构化字段
 
-目标：把家长在会话结束后看到的报告字段固化下来，后续家长后台 UI 直接映射这份结构。
+目标：把监护人在会话结束后看到的报告字段固化下来，后续账号后台 UI 直接映射这份结构。
 
 ### A1. 字段 schema（目标结构）
 
@@ -64,13 +64,13 @@
 | ai_level | int 1–5 | 该轮 Level |
 | is_stuck_highlight | bool | 是否卡壳高亮 |
 
-**A1.5 家长降级确认 `parent_action`**
+**A1.5 监护人降级确认 `parent_action`**
 
 | 字段 | 类型 | 说明 |
 |---|---|---|
 | suggested_action | enum | 承接 A1.1 |
-| parent_decision | enum \| null | `downgrade` / `keep`（家长选择后回填） |
-| applied_at | ISO8601 \| null | 家长操作时间 |
+| parent_decision | enum \| null | `downgrade` / `keep`（监护人选择后回填） |
+| applied_at | ISO8601 \| null | 监护人操作时间 |
 
 > 存储约束（重申）：只存上述文本 + 指标，**不存原始音频**。
 
@@ -84,7 +84,7 @@
   - 结论（票 11）：对孩子全部轮次转写用正则 `[A-Za-z]+` 提取、小写、集合去重得 `vocab_unique`；与**最终 Level** 的约束卡词汇池（同样小写）取交集计数得 `vocab_target_hit`。中文与标点不计入。
 - [x] `[实现]` 把 A1 schema 落地为可序列化 JSON（Profile 状态 + 会话快照共用）。
   - 落地在 `profiles/child_english/report.py`（`build_parent_report` + `ReportConfig`）与 `ChildEnglishProfile.dump_state()` / `load_state()`；`json.dumps` 可直接序列化并往返继续会话。
-- [x] `[实现]` 会话收尾时聚合生成这份报告，作为"家长报告"的唯一数据源。
+- [x] `[实现]` 会话收尾时聚合生成这份报告，作为"会话报告"的唯一数据源。
   - `ChildEnglishProfile.build_parent_report()` 在 `on_session_end`（幂等）之后生成唯一快照；网关 `GatewayAgent.end_profile_session()` 恰好触发一次，并在配置 `CC_REPORT_PATH` / `CC_REPORT_DIR` 时落盘，默认仅日志。
 
 ---
@@ -105,7 +105,7 @@
 
 > ADR 里的 0.6–1.0x 是"目标倍率"。CosyVoice 的 `rate` 本身就是倍率（float，默认 `1.0`，范围 `[0.5, 2.0]`），所以目标倍率可直接作为参数值，无需换算系数。API 下限 `0.5` 低于 L1 目标，设计可达。
 >
-> **音色定稿（2026-12-19，Sisi 试听选定，ADR-0007）：** 家长可在 Child Profile 自选 6 个 `cosyvoice-v3-flash` 音色——成年女声 `longyingtao_v3`（龙应桃）/ `longxing_v3`（龙星，**默认**）/ `longwanjun_v3`（龙婉君），童声 `longjielidou_v3`（龙杰力豆）/ `longhuhu_v3`（龙呼呼）/ `longshanshan_v3`（龙闪闪）。同模型按字符计费，多音色不增加成本。试听 WAV 在 repo 外的 `ccmamaenglish-notes/voice_auditions/`。`DEFAULT_VOICE_ID` 是唯一默认来源，目录在 `voice_config.py`。
+> **音色定稿（2026-12-19，Sisi 试听选定，ADR-0007）：** 监护人可在 Child Profile 自选 6 个 `cosyvoice-v3-flash` 音色——成年女声 `longyingtao_v3`（龙应桃）/ `longxing_v3`（龙星，**默认**）/ `longwanjun_v3`（龙婉君），童声 `longjielidou_v3`（龙杰力豆）/ `longhuhu_v3`（龙呼呼）/ `longshanshan_v3`（龙闪闪）。同模型按字符计费，多音色不增加成本。试听 WAV 在 repo 外的 `ccmamaenglish-notes/voice_auditions/`。`DEFAULT_VOICE_ID` 是唯一默认来源，目录在 `voice_config.py`。
 
 ### B2. 音色选定标准
 

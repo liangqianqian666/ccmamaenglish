@@ -128,7 +128,7 @@ _SMALL_TALK_WORDS = frozenset(
 _GREETING_WORDS = frozenset(
     {"hi", "hello", "hey", "morning", "afternoon", "evening"}
 )
-_CHINESE_GREETINGS = ("你好", "嗨", "老师好", "早上好", "晚上好")
+_CHINESE_GREETINGS = ("你好", "嗨", "\u8001\u5e08\u597d", "早上好", "晚上好")
 _SCAFFOLD_TEXTS: dict[int, str] = {
     1: "Take time. Try again.",
     2: "Take your time. Try again.",

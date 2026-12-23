@@ -34,7 +34,7 @@
   3. `git push origin main integration/child-english-base --tags`
 - 版本号用 SemVer（`vX.Y.Z`）；0.x 时新功能进次版本号（0.5 → 0.6），bugfix 进修订号（0.5.1）。CI `release-tag` 校验 tag 是 annotated 且等于 `v`+`pyproject` 版本；`tests/test_version.py` 守护两处版本号一致。
 
-前后端配合：网关后端与 H5 静默客户端（`web/h5/`）同仓同版本一起发；家长端/账号在私有仓 `ccmama-cloud` 独立发布。跨仓契约三处——room metadata（`child` 对象与 `device_id`，向后兼容）、6 音色清单（ADR-0007，两仓各一份同步）、用量上报 wire 字段（`gateway/usage.py` ↔ ccmama-cloud `usage_ingest.py`）。发版若动了这些，发布说明要写明家长端需同步到的 commit。
+前后端配合：网关后端与 H5 静默客户端（`web/h5/`）同仓同版本一起发；账号端/账号在私有仓 `ccmama-cloud` 独立发布。跨仓契约三处——room metadata（`child` 对象与 `device_id`，向后兼容）、6 音色清单（ADR-0007，两仓各一份同步）、用量上报 wire 字段（`gateway/usage.py` ↔ ccmama-cloud `usage_ingest.py`）。发版若动了这些，发布说明要写明账号端需同步到的 commit。
 
 ## 并行开发（worktree）
 
@@ -52,8 +52,8 @@
 - 网关只依赖 `profiles/base.py` 的 `AgentProfile` 契约，不 import 具体 Profile（`test_gateway_boundary.py` 守护）。
 - 测试只用假事件源 / 注入的时钟、sleep、speaker、publisher 驱动 seam，不碰真实 LiveKit、网络或等待。共享假实现（`FakeEngine` / `RecordingLogger` / `FixedClock` / `Speaker` / `EndRequester` / `RecordingPublisher` / `ManualSleep`）放 `tests/support/fakes.py`，不要在各测试文件重复定义。
 - 新 Profile 能力走 `profiles/base.py` 的可选 Protocol（`*Aware` / `SessionIdentity`），不并入 `AgentProfile`，保持 Stub/Echo 的 `isinstance` 兼容；清单以 `profiles/base.py` 为准。
-- 加/改音色：网关 `profiles/child_english/voice_config.py` 与私有家长端仓 `ccmama-cloud` 的 `config.py` 各有一份 6 音色清单，两边同步（ADR-0007）。
-- 家长端页面与账号在私有仓 `ccmama-cloud`；会话上下文经 room metadata（`child`、`device_id`）传入网关。
+- 加/改音色：网关 `profiles/child_english/voice_config.py` 与私有账号端仓 `ccmama-cloud` 的 `config.py` 各有一份 6 音色清单，两边同步（ADR-0007）。
+- 账号端页面与账号在私有仓 `ccmama-cloud`；会话上下文经 room metadata（`child`、`device_id`）传入网关。
 
 ## Agent skills
 
