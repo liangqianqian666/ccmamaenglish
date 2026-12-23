@@ -59,6 +59,7 @@ CSS 变量定义在 `web/h5/index.html` 的 `:root` 里；账号端（私有仓 
 | `ccmama-character-turnaround-sheet.png` | 2000×1125 | 角色三视图（正面 / 侧面 / 背面）。做新姿态或动画时的参考 |
 | `ccmama-sticker-sheet-poses.png` | 1536×1536 | 2×2 贴纸（Hello 挥手 / Great 托腮 / 双手张开 / 麦克风 ABC），白色贴纸描边。贴纸 / 表情 / 成就图标 |
 | `ccmama-icon-set-sheet.png` | 1536×1536 | 9 枚圆形功能图标（头像、月亮麦克风、头像麦克风、CC 字标、头像徽章、麦克风 + CC、头像、ABC 气泡、星星 + 手掌）。做按钮 / 功能入口时从这里裁 |
+| `ccmama-character-real-girl.png` | 1500×2000 | 品牌角色真人版：成年女性，蓝色双丸子头配浅蓝色 C 形发夹，圆框眼镜，浅蓝围巾 + 橙色开衫。词条实拍图的固定人物参考图（右下角豆包水印未去） |
 | `ccmama-banner-hi-abc.png` | 2000×1125 | 16:9 场景横幅：CCmama 拿麦克风，左右 Hi / ABC 气泡，橙色圆角画框。启动页 / 顶部场景 |
 | `ccmama-banner-chalkboard-abc.png` | 2000×1125 | 16:9 场景：CCmama 指着写有 ABC 的黑板。课堂 / 教学模式 |
 | `ccmama-poster-moon-mic.png` | 1125×2000 | 竖版海报：月牙 + 气泡 + 半身像 + 字标。启动页 / 分享图 |
